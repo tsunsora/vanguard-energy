@@ -216,8 +216,12 @@ class TrackerUiTest {
         assertTrue("Legacy preferences seeded", latch.await(10, TimeUnit.SECONDS))
         launch()
         ui.onNodeWithTag("player-3").assertExists()
-        ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Saved 0: 0 energy")
+        // Seats are no longer shown by name, so the imported names are checked where they are kept.
+        ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 0 energy")
+        val saved = PreferenceCodec.decode(context.getSharedPreferences("vanguard-native-v1", 0).getString("preferences", null))
+        assertEquals(List(4) { "Saved $it" }, saved.players.map { it.name })
+        // The imported limit came with them: counts go past 10.
         repeat(5) { charge(0) }
-        ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Saved 0: 15 energy")
+        ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 15 energy")
     }
 }
