@@ -49,6 +49,20 @@ class EnergyAppUiTest {
         }
     }
 
+    @Test fun tapsGatherThenRippleTheWayTheyMove() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore()).apply { adjust(1, 4) }
+        show(session)
+        mainClock.autoAdvance = false
+        onNodeWithTag("add-1").performTouchInput { click(center) }
+        mainClock.advanceTimeBy(80); capture("15a-tap-gather")
+        mainClock.advanceTimeBy(220); capture("15b-tap-ripple-out")
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithTag("remove-1").performTouchInput { click(center) }
+        mainClock.advanceTimeBy(380); capture("15c-tap-ripple-in")
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 4 energy", energy(1))
+    }
+
     @Test fun reachingTenRunsLightUpBothSidesOnce() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore()).apply { adjust(0, 9); adjust(1, 9) }
         show(session)

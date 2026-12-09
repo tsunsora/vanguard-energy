@@ -90,6 +90,11 @@ private val Danger = Color(0xffc5221f)
 private val Scrim = Color(0x73101114)
 /** One curve for every decorative transition; the timed hold stays linear. */
 private val Ease = CubicBezierEasing(.22f, 1f, .36f, 1f)
+/**
+ * Anticipation, then release: a brief gathering start and a long, soft settle, for motion that answers
+ * a touch (the count rolling, a ripple leaving the finger).
+ */
+private val Release = CubicBezierEasing(.35f, 0f, .1f, 1f)
 /** Holding to charge +3 is quick; holding to reset to 0 takes longer, as it throws more away. */
 private const val CHARGE_HOLD_MS = 600
 private const val RESET_HOLD_MS = 1_000
@@ -290,26 +295,42 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         // Cells fill and empty smoothly; the hold drains them directly, without lag.
         val shown by animateFloatAsState(minOf(player.energy, 10).toFloat(), tween(320, easing = Ease), label = "cells")
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
-        val level by animateFloatAsState(minOf(player.energy, 10) / 10f, defaultSpatial(), label = "energy light")
-        val light = level.coerceIn(0f, 1f) * (1f - drain)
+        val levelTarget = minOf(player.energy, 10) / 10f
+        val level = remember { Animatable(levelTarget) }
+        LaunchedEffect(levelTarget) { level.animateTo(levelTarget, spring(dampingRatio = .85f, stiffness = 260f)) }
+        // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
+        // once it settles: concentrated in motion, diffuse at rest.
+        val motion by animateFloatAsState((abs(level.velocity) * 2.5f).coerceAtMost(1f), tween(220, easing = LinearEasing), label = "crest")
+        val light = level.value.coerceIn(0f, 1f) * (1f - drain)
         val chargeTarget = minOf(player.energy + 3, player.limit, 10) / 10f
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
-            fun rise(amount: Float, alpha: Float) {
+            fun rise(amount: Float, alpha: Float, sharp: Float) {
                 // Low down the light is mostly haze: a long, soft fade and a fainter core, so an empty
-                // seat glows from its edge instead of showing a band of colour.
+                // seat glows from its edge instead of showing a band of colour. In motion the fade
+                // tightens, giving the light a near-opaque leading edge and a diffuse tail behind it.
                 val reach = size.height * (.02f + .83f * amount)
-                val fade = size.height * (.34f - .16f * amount)
+                val fade = size.height * (.34f - .16f * amount) * (1f - .7f * sharp)
                 val top = size.height - reach - fade
                 val depth = minOf(1f, amount * 4f)
                 drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha * (.55f + .45f * depth),
                     fade / (reach + fade), depth), startY = top, endY = size.height), Offset(0f, top.coerceAtLeast(0f)),
                     Size(size.width, size.height - top.coerceAtLeast(0f)))
+                if (sharp > .01f) {
+                    // The crest: a bright line at the leading edge, trailing off behind it.
+                    val crest = size.height * .14f
+                    val edge = top + fade * .35f
+                    val hot = lerp(SEAT_GLOW[id], Color.White, .6f)
+                    drawRect(Brush.verticalGradient(colorStops = arrayOf(0f to hot.copy(alpha = 0f), .06f to hot,
+                        .3f to SEAT_GLOW[id].copy(alpha = .6f), 1f to SEAT_GLOW[id].copy(alpha = 0f)),
+                        startY = edge - crest * .06f, endY = edge + crest), Offset(0f, edge - crest * .06f),
+                        Size(size.width, crest * 1.06f), alpha = alpha * sharp * depth)
+                }
             }
-            // While +3 charges, the light it will add gathers ahead of the count, faintly.
-            if (charge > 0f && chargeTarget > light) rise(light + (chargeTarget - light) * charge, .35f * charge)
-            rise(light, 1f)
+            // While +3 charges, the light it will add gathers ahead of the count, its edge leading.
+            if (charge > 0f && chargeTarget > light) rise(light + (chargeTarget - light) * charge, .35f * charge, charge)
+            rise(light, 1f, motion)
         }) {
             Column(Modifier.fillMaxSize()) {
                 EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, SEAT_GLOW[id],
@@ -377,7 +398,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                     AnimatedContent(player.energy, Modifier.wrapContentHeight(unbounded = true).offset(y = numberDp * .015f),
                         transitionSpec = {
                             val up = targetState > initialState
-                            val motion = tween<IntOffset>(300, easing = Ease)
+                            val motion = tween<IntOffset>(340, easing = Release)
                             (slideInVertically(motion) { if (up) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
                                 (slideOutVertically(motion) { if (up) -it / 3 else it / 3 } + fadeOut(tween(140))) using
                                 SizeTransform(clip = false)
@@ -444,7 +465,7 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
         // The lit part runs from the player's edge up to the leading line; above it the rim is dark.
         val h = size.height
         val lead = h * (1f - rise.value)
-        val head = h * .2f
+        val head = h * .3f
         val headAlpha = 1f - settle.value
         // The light comes from the player's side: for a seat facing the other way, that is the top.
         scale(1f, if (rotated) -1f else 1f, center) {
@@ -453,12 +474,17 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
                 val t = i / (rings - 1f)
                 val w = (30.dp * (1f - t) + 3.dp * t).toPx()
                 val alpha = (if (i == rings - 1) .95f else .07f + .05f * t) * strength
+                // The rim's front is crisp; the haze inside it feathers, so the glow never cuts off square.
+                val feather = h * (.02f + .18f * (1f - t))
+                val front = .05f + .4f * (1f - t)
                 clipPath(ring(w)) {
-                    drawRect(glow, Offset(0f, lead), Size(size.width, h - lead), alpha = alpha)
+                    drawRect(Brush.verticalGradient(listOf(glow.copy(alpha = 0f), glow), startY = lead, endY = lead + feather),
+                        Offset(0f, lead), Size(size.width, h - lead), alpha = alpha)
                     if (headAlpha > 0f) drawRect(Brush.verticalGradient(
-                        colorStops = arrayOf(0f to hot.copy(alpha = 0f), .25f to hot, 1f to glow.copy(alpha = 0f)),
-                        startY = lead - head * .35f, endY = lead + head),
-                        Offset(0f, lead - head * .35f), Size(size.width, head * 1.35f), alpha = alpha * headAlpha)
+                        // A crisp, near-opaque front and a long tail fading behind it.
+                        colorStops = arrayOf(0f to hot.copy(alpha = 0f), front to hot, (front + .25f) to glow, 1f to glow.copy(alpha = 0f)),
+                        startY = lead - head * .05f, endY = lead + head),
+                        Offset(0f, lead - head * .05f), Size(size.width, head * 1.05f), alpha = alpha * headAlpha)
                 }
             }
         }
@@ -509,7 +535,7 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
     fun tap(at: Offset? = null) {
         latestTap()
         flashAt = at
-        scope.launch { flash.snapTo(0f); flash.animateTo(1f, tween(1_100, easing = LinearOutSlowInEasing)) }
+        scope.launch { flash.snapTo(0f); flash.animateTo(1f, tween(TAP_RIPPLE_MS, easing = LinearEasing)) }
     }
     fun cancelKeyGesture() {
         keyTimer?.cancel()
@@ -520,16 +546,11 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
     }
     DisposableEffect(active, epoch) { onDispose { cancelKeyGesture() } }
     Box(modifier.drawBehind {
-        // Each tap blooms in the seat's own light from the finger, brightest at the touch and spreading
-        // as it fades, like a surface lit by the motion. It is not clipped to this half.
+        // Each tap answers in the seat's own light: energy gathers into a bright point at the finger,
+        // then releases as a ripple with a sharp leading edge and a soft tail. Adding sends it outward;
+        // removing draws it in to the finger. It is not clipped to this half.
         val p = flash.value
-        if (p > 0f && p < 1f) {
-            val origin = flashAt ?: center
-            val radius = size.maxDimension * (.2f + .9f * p)
-            val a = .6f * (1f - p) * (1f - p)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), color.copy(alpha = a * .4f), Color.Transparent),
-                origin, radius), radius, origin)
-        }
+        if (p > 0f && p < 1f) drawTapRipple(flashAt ?: center, p, up, color)
     }.semantics {
         role = Role.Button
         contentDescription = description
@@ -603,6 +624,48 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
             } finally { timer?.cancel(); latestHolding(false); gesture.cancel() }
         }
     })
+}
+
+private const val TAP_RIPPLE_MS = 950
+/** The first part of a tap's ripple, while energy gathers at the finger. */
+private const val GATHER = .14f
+
+/** See [EnergyHalf]: a tap's gather-and-release ripple at progress [p]. */
+private fun DrawScope.drawTapRipple(origin: Offset, p: Float, outward: Boolean, color: Color) {
+    val hot = lerp(color, Color.White, .55f)
+    val point = 22.dp.toPx()
+    if (p < GATHER) {
+        // Anticipation: a small, intense point tightening at the touch.
+        val g = p / GATHER
+        val r = point * (1.3f - .5f * g)
+        drawCircle(Brush.radialGradient(listOf(hot.copy(alpha = .9f * g), color.copy(alpha = .5f * g), Color.Transparent), origin, r), r, origin)
+        return
+    }
+    // Release: the ring travels, its leading edge sharp and its tail fading behind it.
+    val e = Release.transform((p - GATHER) / (1f - GATHER))
+    val far = size.maxDimension * 1.05f
+    val fade = (1f - e) * (1f - e)
+    // The gathered point blossoms away as the ring leaves.
+    if (e < .4f) {
+        val r = point * (.8f + 1.6f * e)
+        drawCircle(Brush.radialGradient(listOf(hot.copy(alpha = .9f * (1f - e / .4f)), Color.Transparent), origin, r), r, origin)
+    }
+    val tail = size.maxDimension * .28f
+    if (outward) {
+        val r = point * .8f + (far - point * .8f) * e
+        val stops = arrayOf(((r - tail) / r).coerceAtLeast(0f) to color.copy(alpha = 0f),
+            .86f to color.copy(alpha = .3f * fade), .975f to hot.copy(alpha = .95f * fade), .99f to hot.copy(alpha = .95f * fade), 1f to hot.copy(alpha = 0f))
+        drawCircle(Brush.radialGradient(colorStops = stops, center = origin, radius = r), r, origin)
+    } else {
+        // Inward: the leading edge is the inner one, closing on the finger; the tail trails outside it.
+        val r = (far - (far - point * .8f) * e).coerceAtLeast(1f)
+        val outer = r + tail
+        val inner = r / outer
+        val stops = arrayOf((inner - .01f).coerceAtLeast(0f) to hot.copy(alpha = 0f), inner to hot.copy(alpha = .95f * fade),
+            (inner + .01f) to hot.copy(alpha = .95f * fade), (inner + (1f - inner) * .15f) to color.copy(alpha = .3f * fade),
+            1f to color.copy(alpha = 0f))
+        drawCircle(Brush.radialGradient(colorStops = stops, center = origin, radius = outer), outer, origin)
+    }
 }
 
 /** The hub is drawn as a thin notch; its touch area is taller, so it stays an easy 48dp target. */
