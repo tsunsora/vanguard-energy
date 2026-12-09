@@ -62,13 +62,15 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /*
- * Bright and immersive, made for daylight. Each seat floods its panel with its own colour, pale when
- * empty and fully saturated when full, with heavy counts in a deep tone of the same hue, so the whole
- * table reads from across the room. The chrome around the seats is plain white and near-black: a dark
- * floating hub, and white sheets with bold pill buttons. One red marks the destructive New game action.
- * There is no dark mode.
+ * Energy is the one visual language. Everything else is a quiet grayscale frame: white table, grey
+ * seats, near-black type and hub. A seat's energy is light rising from the player's own edge, deep
+ * colour at the edge shifting into a brighter neighbouring hue as it rises, then dissolving into the
+ * panel; the more energy, the higher it reaches, so the whole table reads at a glance. Colour appears
+ * only where energy is. Touches bloom in the seat's light. One red marks the destructive New game
+ * action. Made for daylight; there is no dark mode.
  */
 private val Background = Color(0xffffffff)      // the table between the seats
+private val Seat = Color(0xfff0f2f5)            // an empty seat: neutral, so energy is the only colour
 private val Panel = Color(0xffffffff)           // text and marks on dark fills
 private val Surface = Color(0xffffffff)         // menu and Setup sheets
 private val Raised = Color(0xfff2f4f7)          // grouped rows on a sheet
@@ -87,14 +89,23 @@ private val Ease = CubicBezierEasing(.22f, 1f, .36f, 1f)
 private const val CHARGE_HOLD_MS = 600
 private const val RESET_HOLD_MS = 1_000
 /**
- * Each seat has a fixed colour in three tones: vivid fills a full seat, pale an empty one, and deep is
- * its text, at least 6:1 on either fill. A colour saved by an older version (see [PLAYER_COLORS]) is kept
- * in preferences but no longer shown, so two seats can never end up looking alike.
+ * Each seat's energy is a hand-picked, hue-shifted ramp rather than one colour mixed lighter: a core at
+ * the player's edge, a meeting colour chosen so the blend never turns muddy, and a luminous end that
+ * rotates into the neighbouring hue as it brightens. Green rises to lime, violet blooms to pink, red
+ * burns to amber like a flame, and blue turns electric cyan. Near-black text stays at least 4.5:1 on the
+ * meeting and luminous tones, where the count and cells sit. A colour saved by an older version (see
+ * [PLAYER_COLORS]) is kept in preferences but no longer shown, so two seats never look alike.
  */
-private val SEAT_COLOR_NAMES = listOf("Lime", "Violet", "Coral", "Cyan")
-private val SEAT_VIVID = listOf(Color(0xffb5ee3f), Color(0xffb3a1ff), Color(0xffffa07a), Color(0xff63dfe9))
-private val SEAT_PALE = listOf(Color(0xffe8f9c8), Color(0xffece6ff), Color(0xffffe4d8), Color(0xffd6f6f9))
-private val SEAT_DEEP = listOf(Color(0xff253d00), Color(0xff2a1380), Color(0xff5a1a00), Color(0xff00393e))
+private val SEAT_COLOR_NAMES = listOf("Green", "Violet", "Red", "Blue")
+private val SEAT_CORE = listOf(Color(0xff0e9f4f), Color(0xff7a3cf0), Color(0xffe6392b), Color(0xff1d68ef))
+private val SEAT_MEET = listOf(Color(0xff63d65a), Color(0xffbe64f6), Color(0xffff7b30), Color(0xff2fa6ff))
+private val SEAT_GLOW = listOf(Color(0xffd9f86c), Color(0xffff9fd6), Color(0xffffcf5c), Color(0xff72ecff))
+/** A seat's energy, from its edge (core) to where it fades out (luminous, then clear). */
+private fun energyStops(id: Int, alpha: Float = 1f, fade: Float = .3f) = arrayOf(
+    0f to SEAT_GLOW[id].copy(alpha = 0f),
+    fade to SEAT_GLOW[id].copy(alpha = alpha),
+    (fade + (1f - fade) * .5f) to SEAT_MEET[id].copy(alpha = alpha),
+    1f to SEAT_CORE[id].copy(alpha = alpha))
 
 /** Material 3 Expressive motion: springs, a bouncy fast one for small parts and a calmer one for panels. */
 private fun <T> fastSpatial() = spring<T>(dampingRatio = .6f, stiffness = 800f)
@@ -196,9 +207,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     interactive: Boolean, session: TrackerSession, type: Type, modifier: Modifier) {
     val id = player.preference.id
     val name = player.preference.label
-    val vivid = SEAT_VIVID[id]
-    val pale = SEAT_PALE[id]
-    val deep = SEAT_DEEP[id]
+    val deep = Ink
     val shape = RoundedCornerShape(36.dp)
     // Holding the lower half resets; holding the upper half charges +3. Both fill over the hold time.
     var holding by remember { mutableStateOf(false) }
@@ -249,8 +258,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         limitNotice = false
     }
 
-    // Each seat floods its panel with its own colour, so neighbouring seats read apart from the far side.
-    BoxWithConstraints(modifier.clip(shape).background(pale)
+    // A neutral panel; only the energy inside it carries the seat's colour.
+    BoxWithConstraints(modifier.clip(shape).background(Seat)
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
@@ -261,19 +270,32 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         val charge = ((chargeProgress - .15f) / .85f).coerceIn(0f, 1f)
         // Cells fill and empty smoothly; the hold drains them directly, without lag.
         val shown by animateFloatAsState(minOf(player.energy, 10).toFloat(), tween(320, easing = Ease), label = "cells")
-        val light = shown / 10f * (1f - drain)
+        // The light itself rises on a spring, so a change gathers and settles rather than snapping.
+        val level by animateFloatAsState(minOf(player.energy, 10) / 10f, defaultSpatial(), label = "energy light")
+        val light = level.coerceIn(0f, 1f) * (1f - drain)
+        val chargeTarget = minOf(player.energy + 3, player.limit, 10) / 10f
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
-            // Seat light: the panel saturates as energy builds, most strongly at the player's own edge,
-            // so the state of the whole table reads from the corner of an eye.
-            drawRect(Brush.verticalGradient(listOf(lerp(pale, vivid, .55f * light), lerp(pale, vivid, .2f + .8f * light))))
+            // Energy light rises from the player's own edge. An ember always glows there, so an empty
+            // seat still shows whose it is; full, the light reaches the far edge.
+            fun rise(amount: Float, alpha: Float) {
+                val reach = size.height * (.05f + .8f * amount)
+                val fade = size.height * .16f
+                val top = size.height - reach - fade
+                drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha, fade / (reach + fade)),
+                    startY = top, endY = size.height), Offset(0f, top.coerceAtLeast(0f)),
+                    Size(size.width, size.height - top.coerceAtLeast(0f)))
+            }
+            // While +3 charges, the light it will add gathers ahead of the count, faintly.
+            if (charge > 0f && chargeTarget > light) rise(light + (chargeTarget - light) * charge, .35f * charge)
+            rise(light, 1f)
         }) {
             Column(Modifier.fillMaxSize()) {
-                EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, Color.White,
+                EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, SEAT_GLOW[id],
                     session.gestureEpoch, {
                         session.adjust(id, 1)
                     }, { session.adjust(id, 3) },
                     { charging = it }, Modifier.weight(1f).fillMaxWidth().testTag("add-$id"))
-                EnergyHalf("Remove 1 energy from $name", "Reset energy to zero", RESET_HOLD_MS, false, player.energy > 0, interactive, Color.White,
+                EnergyHalf("Remove 1 energy from $name", "Reset energy to zero", RESET_HOLD_MS, false, player.energy > 0, interactive, SEAT_GLOW[id],
                     session.gestureEpoch, { session.adjust(id, -1) },
                     { session.reset(id) }, { holding = it },
                     Modifier.weight(1f).fillMaxWidth().testTag("remove-$id"))
@@ -319,7 +341,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 // Laid out at the digits' visible height so the notice and the cells sit evenly around them;
                 // only the font's empty line spacing overflows. Width alone decides how far long counts shrink.
                 val numberSize = numberDp.sp()
-                val countColor by animateColorAsState(if (player.energy == 0) deep.copy(alpha = .45f) else deep, tween(240), label = "count colour")
+                val countColor by animateColorAsState(if (player.energy == 0) deep.copy(alpha = .35f) else deep, tween(240), label = "count colour")
                 Box(Modifier.widthIn(max = zoneWidth * .82f).height(numberDp * .72f).testTag("energy-$id")
                     .clearAndSetSemantics { contentDescription = "$name: ${player.energy} energy"; liveRegion = LiveRegionMode.Polite }
                     .graphicsLayer {
@@ -370,7 +392,7 @@ private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit) 
     val groupGap = 10.dp.toPx()
     val cell = (size.width - gap * 8 - groupGap) / 10
     val radius = CornerRadius(size.height / 2)
-    val off = color.copy(alpha = .16f)
+    val off = color.copy(alpha = .14f)
     // Above 10 the bar simply stays full; the number carries the rest. Between whole values (while
     // animating or draining) the edge cell fills partially, so the bar moves rather than blinks.
     for (i in 0 until 10) {
@@ -415,14 +437,15 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
     }
     DisposableEffect(active, epoch) { onDispose { cancelKeyGesture() } }
     Box(modifier.drawBehind {
-        // Each tap sends a soft pulse of the seat colour out from the finger, slow enough to read as a
-        // ripple rather than a flash. It is not clipped to this half, so it spreads across the zone.
+        // Each tap blooms in the seat's own light from the finger, brightest at the touch and spreading
+        // as it fades, like a surface lit by the motion. It is not clipped to this half.
         val p = flash.value
         if (p > 0f && p < 1f) {
             val origin = flashAt ?: center
-            val radius = size.maxDimension * (.25f + .95f * p)
-            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = .4f * (1f - p)), Color.Transparent), origin, radius),
-                radius, origin)
+            val radius = size.maxDimension * (.2f + .9f * p)
+            val a = .6f * (1f - p) * (1f - p)
+            drawCircle(Brush.radialGradient(listOf(color.copy(alpha = a), color.copy(alpha = a * .4f), Color.Transparent),
+                origin, radius), radius, origin)
         }
     }.semantics {
         role = Role.Button
@@ -610,7 +633,7 @@ private fun UndoButton(last: UndoStep?, modifier: Modifier, onClick: () -> Unit)
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
         Text("Undo", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (enabled) Panel else Muted)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            last?.seat?.let { Text(SEAT_COLOR_NAMES[it], fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SEAT_VIVID[it]) }
+            last?.seat?.let { Text(SEAT_COLOR_NAMES[it], fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SEAT_GLOW[it]) }
             Text(last?.label ?: "Nothing to undo", fontSize = 14.sp, color = if (enabled) Color(0xffc4c6cc) else Muted)
         }
     }
@@ -702,27 +725,32 @@ private fun Section(title: String, footnote: String? = null, content: @Composabl
     }
 }
 
-/** One compact row per seat, filled with the seat's colour as on the table, with its switch inline. */
+/**
+ * One compact row per seat on the sheet's grey, with a swatch of the seat's energy. Its switch lights up
+ * in that energy when on: colour appears only where energy is.
+ */
 @Composable
 private fun PlayerSettings(session: TrackerSession, id: Int, shape: Shape) {
     val player = session.board.player(id)
     val seat = seatName(id, session.board.preferences.count)
     val enabled = player.energy <= 10
-    Row(Modifier.fillMaxWidth().clip(shape).background(SEAT_VIVID[id]).testTag("limit-$id")
+    Row(Modifier.fillMaxWidth().clip(shape).background(Raised).testTag("limit-$id")
         .toggleable(player.preference.allowAbove10, enabled = enabled, role = Role.Switch) { session.setLimit(id, it) }
         .semantics { contentDescription = "Allow energy above 10 for $seat" }
-        .heightIn(min = 56.dp).padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        .heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(50))
+            .background(Brush.linearGradient(listOf(SEAT_GLOW[id], SEAT_MEET[id], SEAT_CORE[id]), Offset.Zero, Offset.Infinite)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             // One text, so with large type it wraps between words rather than inside the colour's name.
             Text(buildAnnotatedString {
                 append(seat)
                 append("  ")
-                withStyle(SpanStyle(fontSize = 13.sp, color = SEAT_DEEP[id].copy(alpha = .7f))) { append(SEAT_COLOR_NAMES[id]) }
-            }, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SEAT_DEEP[id])
-            if (!enabled) Text("Lower energy to 10 before switching off.", fontSize = 12.sp, color = SEAT_DEEP[id], lineHeight = 16.sp)
+                withStyle(SpanStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Muted)) { append(SEAT_COLOR_NAMES[id]) }
+            }, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+            if (!enabled) Text("Lower energy to 10 before switching off.", fontSize = 12.sp, color = InkSecondary, lineHeight = 16.sp)
         }
-        Toggle(player.preference.allowAbove10, enabled)
+        Toggle(player.preference.allowAbove10, enabled, id)
     }
 }
 
@@ -731,12 +759,15 @@ private fun PlayerSettings(session: TrackerSession, id: Int, shape: Shape) {
  * larger white thumb. The thumb travels and grows on a bouncy spring.
  */
 @Composable
-private fun Toggle(checked: Boolean, enabled: Boolean) {
+private fun Toggle(checked: Boolean, enabled: Boolean, seat: Int) {
     val t by animateFloatAsState(if (checked) 1f else 0f, fastSpatial(), label = "toggle")
     Canvas(Modifier.size(52.dp, 32.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }) {
         val r = size.height / 2
         val on = t.coerceIn(0f, 1f)
-        drawRoundRect(lerp(Track, Ink, on), cornerRadius = CornerRadius(r))
+        drawRoundRect(Track, cornerRadius = CornerRadius(r))
+        // On, the track fills with the seat's energy, core under the thumb's far side.
+        if (on > 0f) drawRoundRect(Brush.horizontalGradient(listOf(SEAT_GLOW[seat], SEAT_MEET[seat], SEAT_CORE[seat])),
+            cornerRadius = CornerRadius(r), alpha = on)
         if (on < 1f) drawRoundRect(Outline, cornerRadius = CornerRadius(r), alpha = 1f - on,
             style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
         val thumb = (8.dp + 4.dp * t).toPx()
