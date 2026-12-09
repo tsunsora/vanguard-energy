@@ -215,20 +215,20 @@ class EnergyAppUiTest {
         publish("Couldn't reach GitHub. Check the connection.", false)
         onNodeWithText("Couldn't reach GitHub. Check the connection.").assertExists()
         capture("13-setup-update-failed")
-        var installs = 0
-        publish(null, false, AppUpdate("1.8.0", false, null) { installs++ })
+        var opened = 0
+        publish(null, false, AppUpdate("1.8.0", null) { opened++ })
         onNodeWithTag("setup-update").performClick()
-        assertEquals(1, installs)
+        assertEquals(1, opened)
         capture("14-setup-update-ready")
     }
 
-    @Test fun downloadedUpdateIsOfferedInTheMenu() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+    @Test fun newerVersionIsOfferedInTheMenu() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore())
-        var installs = 0
+        var opened = 0
         var offered by mutableStateOf<AppUpdate?>(null)
-        offered = AppUpdate("1.8.0", installing = false, problem = null) {
-            installs++
-            offered = AppUpdate("1.8.0", installing = true, problem = null) {}
+        offered = AppUpdate("1.8.0", problem = null) {
+            opened++
+            if (opened == 2) offered = AppUpdate("1.8.0", problem = "No browser could open the download page.") {}
         }
         show(session) { AppUpdates("1.7.3", null, false, offered) {} }
         onNodeWithContentDescription("Open menu, update available").assertExists()
@@ -237,11 +237,12 @@ class EnergyAppUiTest {
         onNodeWithText("Update to 1.8.0").assertExists()
         capture("12-update-menu")
         onNodeWithTag("menu-update").performClick()
-        assertEquals(1, installs)
-        onNodeWithText("Installing 1.8.0…").assertExists()
-        // While installing, a second tap does nothing.
+        assertEquals(1, opened)
+        // The offer stays, so the page can be opened again; a failure to open it is said in its place.
+        onNodeWithText("Update to 1.8.0").assertExists()
         onNodeWithTag("menu-update").performClick()
-        assertEquals(1, installs)
+        assertEquals(2, opened)
+        onNodeWithText("No browser could open the download page.").assertExists()
     }
 
     @Test fun playMenuAndSetup() = runDesktopComposeUiTest(390 * 2, 844 * 2) {

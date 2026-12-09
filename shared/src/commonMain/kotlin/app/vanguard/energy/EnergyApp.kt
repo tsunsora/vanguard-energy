@@ -961,21 +961,20 @@ private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
 }
 
 /**
- * Offers a downloaded update. Installing restarts the app, so it says that counts start again at 0;
- * Android then asks to confirm.
+ * Offers a newer version. Choosing it opens the download page in the browser; installing from there
+ * restarts the app, so it says that counts start again at 0.
  */
 @Composable
 private fun UpdateRow(update: AppUpdate) {
-    val enabled = !update.installing
     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(30.dp)).background(Raised).testTag("menu-update")
-        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Install update") { update.install() }
+        .clickable(role = Role.Button, onClickLabel = "Open the download page") { update.open() }
         .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(SEAT_CORE[0]))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(if (update.installing) "Installing ${update.version}…" else "Update to ${update.version}",
+            Text("Update to ${update.version}",
                 fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
-            Text(update.problem ?: "The app restarts and counts go back to 0.", fontSize = 12.sp, lineHeight = 16.sp,
+            Text(update.problem ?: "Opens the download page. Installing restarts the app at 0.", fontSize = 12.sp, lineHeight = 16.sp,
                 color = if (update.problem != null) Danger else Muted)
         }
     }
@@ -983,26 +982,25 @@ private fun UpdateRow(update: AppUpdate) {
 
 /**
  * A small button beside Setup's title: Check for updates, or Update once a newer version has been
- * downloaded and verified. Its visible pill is compact; the touch area stays 48dp tall.
+ * found. Its visible pill is compact; the touch area stays 48dp tall.
  */
 @Composable
 private fun UpdateButton(updates: AppUpdates) {
     val update = updates.available
     val label = when {
-        update?.installing == true -> "Installing…"
         update != null -> "Update to ${update.version}"
         updates.busy -> "Checking…"
         else -> "Check for updates"
     }
     val ready = update != null
-    val enabled = !updates.busy && update?.installing != true
+    val enabled = !updates.busy
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val squeeze by animateFloatAsState(if (pressed) .94f else 1f, fastSpatial(), label = "update press")
     val fill by animateColorAsState(if (ready) SEAT_CORE[0] else Tonal, fastEffects(), label = "update fill")
     val text by animateColorAsState(if (ready) Panel else Ink, fastEffects(), label = "update label")
     Box(Modifier.heightIn(min = 48.dp).testTag(if (ready) "setup-update" else "check-updates")
-        .clickable(press, null, enabled = enabled, role = Role.Button) { if (update != null) update.install() else updates.check() },
+        .clickable(press, null, enabled = enabled, role = Role.Button) { if (update != null) update.open() else updates.check() },
         contentAlignment = Alignment.Center) {
         Box(Modifier.graphicsLayer { scaleX = squeeze; scaleY = squeeze }.heightIn(min = 34.dp)
             .clip(RoundedCornerShape(if (pressed) 12.dp else 17.dp)).background(fill)
@@ -1020,8 +1018,8 @@ private fun updateNote(updates: AppUpdates): Pair<String, Boolean>? {
     val update = updates.available
     return when {
         update?.problem != null -> update.problem to true
-        update != null && !update.installing -> "The app restarts to update, and counts go back to 0." to false
-        updates.busy || update != null -> null
+        update != null -> "Opens the download page. Installing restarts the app, and counts go back to 0." to false
+        updates.busy -> null
         updates.status == "Up to date" -> "Version ${updates.installed} is up to date." to false
         updates.status != null && updates.status != "Checking…" -> updates.status to true
         else -> null

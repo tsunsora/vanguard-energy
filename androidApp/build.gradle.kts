@@ -21,12 +21,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
-        create("distribution") {
-            // Keep the original sideload identity. Gradle does not generate this key.
-            storeFile = file(customKey ?: "${System.getProperty("user.home")}/.android/debug.keystore")
-            storePassword = System.getenv("ENERGY_KEYSTORE_PASSWORD") ?: "android"
-            keyAlias = System.getenv("ENERGY_KEY_ALIAS") ?: "androiddebugkey"
-            keyPassword = System.getenv("ENERGY_KEY_PASSWORD") ?: "android"
+        // Releases are signed only with a private release key named by the environment; there is no
+        // fallback to the Android debug key, which Play Protect distrusts. Without a key the release
+        // build stays unsigned, and scripts/build-android.ps1 refuses to package it.
+        if (customKey != null) create("distribution") {
+            storeFile = file(customKey)
+            storePassword = System.getenv("ENERGY_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ENERGY_KEY_ALIAS")
+            keyPassword = System.getenv("ENERGY_KEY_PASSWORD")
         }
     }
     buildTypes {
@@ -34,7 +36,7 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("distribution")
+            signingConfig = signingConfigs.findByName("distribution")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

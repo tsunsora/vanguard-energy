@@ -61,7 +61,6 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() { cancelMigration?.invoke(); super.onCleared() }
 
     private val updater = Updater(application)
-    private var ready: Updater.Ready? = null
     private var checking = false
     private var status: String? = null
     private var available: AppUpdate? = null
@@ -74,14 +73,15 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
      * Setup's button with [force], which always asks and reports what it found.
      */
     fun checkForUpdate(force: Boolean = false) {
-        if (checking || available?.installing == true) return
+        if (checking) return
         checking = true
         if (force) status = "Checking…"
         publish()
         viewModelScope.launch {
             val outcome = try { updater.check(force) } finally { checking = false }
             when (outcome) {
-                is Updater.Outcome.Found -> { status = null; offer(outcome.update, installing = false, problem = null) }
+                // A problem opening the page stays shown until the same version is offered afresh.
+                is Updater.Outcome.Found -> { status = null; if (available?.version != outcome.version) offer(outcome.version, problem = null) }
                 is Updater.Outcome.UpToDate -> status = if (force) "Up to date" else status
                 is Updater.Outcome.Failed -> if (force) status = outcome.reason
                 Updater.Outcome.Skipped -> Unit
@@ -94,15 +94,9 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         updates = AppUpdates(updater.installedVersion, status, checking, available) { checkForUpdate(force = true) }
     }
 
-    private fun offer(found: Updater.Ready, installing: Boolean, problem: String?) {
-        ready = found
-        available = AppUpdate(found.version, installing, problem) {
-            val current = ready ?: return@AppUpdate
-            offer(current, installing = true, problem = null)
-            updater.install(current) { failure ->
-                viewModelScope.launch { offer(current, installing = false, problem = failure) }
-            }
-        }
+    /** Offers [version]; choosing it opens the release page, where the player downloads and installs it. */
+    private fun offer(version: String, problem: String?) {
+        available = AppUpdate(version, problem) { offer(version, updater.openDownloadPage()) }
         publish()
     }
 }

@@ -28,15 +28,17 @@ The app opens from its mark: the launch screen shows the green bolt on white, th
 
 Preferences save automatically. Counts stay in memory when switching apps, locking the screen, or recreating an Android activity. A fresh launch resets all four counts, including hidden players. Android Back dismisses Setup or the menu, then closes the tracker. Both platforms request portrait orientation and keep the display awake while foregrounded. Setup scrolls while its Done button stays accessible.
 
-No account, ads or tracking, and the game needs no network connection. The app bundles its fonts and icons. On Android, the only network use is the update check below; it sends nothing about you or your games. The React/Vite/Capacitor implementation, browser service worker, and Node dependency tree have been retired; there is no browser target in this version.
+No account, ads or tracking, and the game needs no network connection. The app bundles its fonts and icons. On Android, the only network use is the update check below; it sends nothing about you or your games, and the app holds no permission to install anything. The React/Vite/Capacitor implementation, browser service worker, and Node dependency tree have been retired; there is no browser target in this version.
 
 ## Android
 
-Requires **Android 7.0 (API 24) or newer**. Version **1.7.9 (43)** retains the application ID `app.vanguard.energy`. Local release builds use the original private signing key, allowing an in-place update from earlier sideload releases. Release mode disables debugging and enables code/resource shrinking.
+Requires **Android 7.0 (API 24) or newer**. Version **1.7.9 (43)** retains the application ID `app.vanguard.energy`. Release builds are signed with a private release key. Release mode disables debugging and enables code/resource shrinking.
 
-**Updates.** From 1.7.1, the app checks this repository's latest GitHub release when it opens or returns to the screen, at most once an hour. **Check for updates**, beside Setup's title, checks at once and says what it found under the title (up to date, or why a check or download stopped). A newer APK downloads in the background and is kept only if its SHA-256 matches the release and it is signed with the same key as the installed app. A small dot on the menu button then marks the update, and both the menu and the button beside Setup's title offer **Update to x.y.z**. Nothing installs by itself, because installing restarts the app and counts start again at 0. Android asks to confirm, and the first time it asks you to allow installs from Vanguard Energy. Releases must keep attaching `energy-tracker.apk` (and its `.sha256`) for this to find them. iOS builds are not updated this way.
+**Updates.** The app checks this repository's latest GitHub release when it opens or returns to the screen, at most once an hour. **Check for updates**, beside Setup's title, checks at once and says what it found under the title (up to date, or why a check stopped). When a newer version exists, a small dot on the menu button marks it, and both the menu and the button beside Setup's title offer **Update to x.y.z**. Choosing it opens the release page in your browser; download `energy-tracker.apk` there and open it to install. The app itself never downloads or installs anything and has no permission to. Installing restarts the app, so counts start again at 0. Versions up to 1.7.9 installed updates themselves instead. iOS builds are not updated this way.
 
 On the first upgrade, a short-lived, invisible WebView imports validated player preferences from the old app's private local storage. It cannot access the network, files, or native bridges. Old game counts and retired fields are discarded. Fresh installs bypass this import entirely. If import fails, the app warns and retries on the next launch. Settings changes during a failed import apply only to the current game, preserving the old preferences for that retry.
+
+Releases up to 1.7.9 were signed with an Android debug key, which Play Protect distrusts. A build signed with the release key cannot install over one of those: uninstall the old app once, then install the new one (the two seat settings start again at their defaults).
 
 Development APKs from GitHub Actions use the runner's temporary key and may not update an installed release. Keep distribution keystores private and backed up. The signing key is never committed or uploaded to Actions.
 
@@ -51,7 +53,7 @@ Install **JDK 21** and **Android SDK 36**, or use the verified setup helper:
 
 The signed APK and SHA-256 checksum are written to `releases/energy-tracker.apk` and `releases/energy-tracker.apk.sha256`. The scripts use `.tools/jdk` and `.tools/sdk` when available, otherwise `JAVA_HOME` and `ANDROID_HOME`.
 
-By default, release signing uses the existing `$USERPROFILE/.android/debug.keystore` originally used for sideload distribution. The script refuses to create a replacement. A managed key can be supplied through **all four** environment variables: `ENERGY_KEYSTORE_PATH`, `ENERGY_KEYSTORE_PASSWORD`, `ENERGY_KEY_ALIAS`, and `ENERGY_KEY_PASSWORD`. A different key prevents in-place updates.
+Release signing needs **all four** environment variables: `ENERGY_KEYSTORE_PATH`, `ENERGY_KEYSTORE_PASSWORD`, `ENERGY_KEY_ALIAS`, and `ENERGY_KEY_PASSWORD`. The script refuses to build a release without them and never falls back to the Android debug key. Keep the keystore and its password backed up outside the repository: a release signed with any other key cannot update an installed one.
 
 For a separate development APK:
 
