@@ -32,13 +32,13 @@ No account, ads or tracking, and the game needs no network connection. The app b
 
 ## Android
 
-Requires **Android 7.0 (API 24) or newer**. Version **1.7.9 (43)** retains the application ID `app.vanguard.energy`. Release builds are signed with a private release key. Release mode disables debugging and enables code/resource shrinking.
+Requires **Android 7.0 (API 24) or newer**. Version **26.12.1 (44)** retains the application ID `app.vanguard.energy`. Versions are dates, `YY.M.N`: the Nth release of that month, counted from 1, with the month unpadded (`27.1.1` is the first release of January 2027). The version code in brackets goes up by one every release and never resets. Releases up to 1.7.9 used the old numbering, and every `26.x` version compares higher than those. Release builds are signed with a private release key. Release mode disables debugging and enables code/resource shrinking.
 
 **Updates.** The app checks this repository's latest GitHub release when it opens or returns to the screen, at most once an hour. **Check for updates**, beside Setup's title, checks at once and says what it found under the title (up to date, or why a check stopped). When a newer version exists, a small dot on the menu button marks it, and both the menu and the button beside Setup's title offer **Update to x.y.z**. Choosing it opens the release page in your browser; download `energy-tracker.apk` there and open it to install. The app itself never downloads or installs anything and has no permission to. Installing restarts the app, so counts start again at 0. Versions up to 1.7.9 installed updates themselves instead. iOS builds are not updated this way.
 
 On the first upgrade, a short-lived, invisible WebView imports validated player preferences from the old app's private local storage. It cannot access the network, files, or native bridges. Old game counts and retired fields are discarded. Fresh installs bypass this import entirely. If import fails, the app warns and retries on the next launch. Settings changes during a failed import apply only to the current game, preserving the old preferences for that retry.
 
-Releases up to 1.7.9 were signed with an Android debug key, which Play Protect distrusts. A build signed with the release key cannot install over one of those: uninstall the old app once, then install the new one (the two seat settings start again at their defaults).
+Releases up to and including 26.12.1 are signed with an Android debug key, which Play Protect distrusts; later ones move to the release key.
 
 Development APKs from GitHub Actions use the runner's temporary key and may not update an installed release. Keep distribution keystores private and backed up. The signing key is never committed or uploaded to Actions.
 
