@@ -30,7 +30,7 @@ No account, ads or tracking, and the game needs no network connection. The app b
 
 ## Android
 
-Requires **Android 7.0 (API 24) or newer**. Version **1.7.5 (39)** retains the application ID `app.vanguard.energy`. Local release builds use the original private signing key, allowing an in-place update from earlier sideload releases. Release mode disables debugging and enables code/resource shrinking.
+Requires **Android 7.0 (API 24) or newer**. Version **1.7.6 (40)** retains the application ID `app.vanguard.energy`. Local release builds use the original private signing key, allowing an in-place update from earlier sideload releases. Release mode disables debugging and enables code/resource shrinking.
 
 **Updates.** From 1.7.1, the app checks this repository's latest GitHub release when it opens or returns to the screen, at most once an hour. **Check for updates**, beside Setup's title, checks at once and says what it found under the title (up to date, or why a check or download stopped). A newer APK downloads in the background and is kept only if its SHA-256 matches the release and it is signed with the same key as the installed app. A small dot on the menu button then marks the update, and both the menu and the button beside Setup's title offer **Update to x.y.z**. Nothing installs by itself, because installing restarts the app and counts start again at 0. Android asks to confirm, and the first time it asks you to allow installs from Vanguard Energy. Releases must keep attaching `energy-tracker.apk` (and its `.sha256`) for this to find them. iOS builds are not updated this way.
 
