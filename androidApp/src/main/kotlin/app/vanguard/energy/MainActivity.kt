@@ -32,8 +32,8 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             val session = model.session
-            if (session == null) Box(Modifier.fillMaxSize().background(Color(0xffe8e7e2)), contentAlignment = Alignment.Center) {
-                Text("Vanguard Energy", color = Color(0xff18181b))
+            if (session == null) Box(Modifier.fillMaxSize().background(Color(0xffffffff)), contentAlignment = Alignment.Center) {
+                Text("Vanguard Energy", color = Color(0xff1b1b1f))
             } else {
                 BackHandler {
                     when {
