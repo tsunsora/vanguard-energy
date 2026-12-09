@@ -33,14 +33,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -107,7 +108,6 @@ private fun segment(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp)
 private fun seatName(id: Int, count: Int) =
     if (count == 2) (if (id == 0) "Top seat" else "Bottom seat")
     else listOf("Top left", "Top right", "Bottom left", "Bottom right")[id]
-private typealias Feel = (HapticFeedbackType) -> Unit
 
 /** DM Sans is variable: the UI uses its text cut, the counts its heavy display cut (optical size 40). */
 private class Type(val ui: FontFamily, val display: FontFamily)
@@ -136,11 +136,15 @@ fun EnergyApp(session: TrackerSession) {
     MaterialTheme(colorScheme = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background,
         surface = Surface, onSurface = Ink), typography = typography) {
       CompositionLocalProvider(LocalContentColor provides Ink, LocalTextStyle provides typography.bodyMedium) {
-        val haptics = LocalHapticFeedback.current
-        val feel: Feel = { if (session.board.preferences.haptics) haptics.performHapticFeedback(it) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Background).windowInsetsPadding(WindowInsets.safeDrawing).padding(10.dp)) {
-            val board = session.board
-            val overlay = session.menuOpen || session.setupOpen
+        // Three layers: the table inside the safe area, one scrim over the whole screen edge to edge, and
+        // the hub, menu and Setup above it. The table and the hub share the same padding, so the hub
+        // stays centred on the gap between the seats.
+        val board = session.board
+        val overlay = session.menuOpen || session.setupOpen
+        val safe = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(10.dp)
+        BoxWithConstraints(Modifier.fillMaxSize().background(Background)) {
+          val screenHeight = maxHeight
+          Box(safe) {
             val hidden = if (overlay) Modifier.clearAndSetSemantics {} else Modifier
             Column(Modifier.fillMaxSize().then(hidden), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(2) { row ->
@@ -148,18 +152,31 @@ fun EnergyApp(session: TrackerSession) {
                         repeat(board.preferences.count / 2) { column ->
                             val id = row * (board.preferences.count / 2) + column
                             key(id) {
-                                PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, type, feel,
+                                PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, type,
                                     Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
                 }
             }
+          }
+          // While closing, the scrim stops taking touches so the table is live again at once.
+          AnimatedVisibility(overlay, Modifier.matchParentSize(), enter = fadeIn(tween(200)), exit = fadeOut(tween(180))) {
+              Box(Modifier.fillMaxSize().background(Scrim).then(if (overlay) Modifier.clickable(interactionSource = null,
+                  indication = null, onClickLabel = if (session.setupOpen) "Close setup" else "Close menu") {
+                  if (session.setupOpen) session.showSetup(false) else session.showMenu(false)
+              } else Modifier))
+          }
+          Box(safe) {
             Menu(session)
-            Hub(session.menuOpen, Modifier.align(Alignment.Center).then(if (session.setupOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
-                session.showMenu(!session.menuOpen)
+            // The hub sits above the scrim to close the menu, but steps aside while Setup is open, which
+            // has its own ways out: Done, a tap outside, and Back.
+            AnimatedVisibility(!session.setupOpen, Modifier.align(Alignment.Center), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
+                Hub(session.menuOpen, Modifier) { session.showMenu(!session.menuOpen) }
             }
-            SetupSheet(session, maxHeight, feel)
+          }
+          SetupSheet(session, screenHeight)
+          Box(safe) {
             session.saveWarning?.let { warning ->
                 Row(Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 420.dp).clip(RoundedCornerShape(14.dp))
                     .background(Raised).border(1.dp, Hairline, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 12.dp)
@@ -168,6 +185,7 @@ fun EnergyApp(session: TrackerSession) {
                     Text(warning, color = Ink, fontSize = 13.sp)
                 }
             }
+          }
         }
       }
     }
@@ -175,7 +193,7 @@ fun EnergyApp(session: TrackerSession) {
 
 @Composable
 private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
-    interactive: Boolean, session: TrackerSession, type: Type, feel: Feel, modifier: Modifier) {
+    interactive: Boolean, session: TrackerSession, type: Type, modifier: Modifier) {
     val id = player.preference.id
     val name = player.preference.label
     val vivid = SEAT_VIVID[id]
@@ -220,7 +238,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         limitNotice = true
         deltaShown++
         shake.snapTo(0f)
-        // One short nudge, not a wobble; the haptic reject carries the rest.
+        // One short nudge, not a wobble, with the limit notice saying why.
         shake.animateTo(0f, keyframes { durationMillis = 150; 4f at 50 using Ease })
     }
     LaunchedEffect(deltaShown) {
@@ -252,12 +270,12 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             Column(Modifier.fillMaxSize()) {
                 EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, Color.White,
                     session.gestureEpoch, {
-                        if (session.adjust(id, 1)) feel(HapticFeedbackType.SegmentTick) else feel(HapticFeedbackType.Reject)
-                    }, { if (session.adjust(id, 3)) feel(HapticFeedbackType.Confirm) else feel(HapticFeedbackType.Reject) },
+                        session.adjust(id, 1)
+                    }, { session.adjust(id, 3) },
                     { charging = it }, Modifier.weight(1f).fillMaxWidth().testTag("add-$id"))
                 EnergyHalf("Remove 1 energy from $name", "Reset energy to zero", RESET_HOLD_MS, false, player.energy > 0, interactive, Color.White,
-                    session.gestureEpoch, { if (session.adjust(id, -1)) feel(HapticFeedbackType.SegmentTick) },
-                    { if (session.reset(id)) feel(HapticFeedbackType.LongPress) }, { holding = it },
+                    session.gestureEpoch, { session.adjust(id, -1) },
+                    { session.reset(id) }, { holding = it },
                     Modifier.weight(1f).fillMaxWidth().testTag("remove-$id"))
             }
 
@@ -529,9 +547,6 @@ private fun BoxScope.Menu(session: TrackerSession) {
     Box(Modifier.fillMaxSize()) {
     var confirming by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(32.dp)
-    // While closing, the scrim stops taking touches so the table is live again at once.
-    Box(Modifier.fillMaxSize().background(Scrim).then(if (open) Modifier
-        .clickable(interactionSource = null, indication = null, onClickLabel = "Close menu") { session.showMenu(false) } else Modifier))
     Column(Modifier.align(Alignment.Center).fillMaxHeight().widthIn(max = 340.dp).fillMaxWidth(.86f)) {
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.height(HUB_HEIGHT))
@@ -617,56 +632,51 @@ private fun PillButton(label: String, container: Color, content: Color, modifier
 }
 
 @Composable
-private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, feel: Feel) {
+private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp) {
     val open = session.setupOpen
     AnimatedVisibility(open, Modifier.matchParentSize(), enter = fadeIn(tween(220)), exit = fadeOut(tween(200, 60))) {
     Box(Modifier.fillMaxSize()) {
-    val shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
-    Box(Modifier.fillMaxSize().background(Scrim).then(if (open) Modifier
-        .clickable(interactionSource = null, indication = null, onClickLabel = "Close setup") { session.showSetup(false) } else Modifier))
+    val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
     // The sheet rises from the bottom edge and settles without bouncing.
     Column(Modifier.align(Alignment.BottomCenter).animateEnterExit(
             enter = slideInVertically(spring(dampingRatio = .9f, stiffness = 380f)) { it },
             exit = slideOutVertically(tween(240, easing = FastOutLinearInEasing)) { it })
         .widthIn(max = 480.dp).fillMaxWidth()
-        .heightIn(max = (availableHeight * .92f).coerceAtLeast(160.dp)).clip(shape).background(Surface)
+        .heightIn(max = (availableHeight * .9f).coerceAtLeast(160.dp)).clip(shape).background(Surface)
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
         .semantics { paneTitle = "Setup" }) {
         // No close button or drag handle: Done, a tap outside and Back all close it.
-        Text("Setup", Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 12.dp).semantics { heading() },
-            fontSize = 36.sp, fontWeight = FontWeight.Bold, color = Ink, letterSpacing = (-0.03).em)
+        Text("Setup", Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 6.dp).semantics { heading() },
+            fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, letterSpacing = (-0.02).em)
         Box(Modifier.weight(1f, fill = false)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Section("Players") {
                 // An Expressive connected button group: the chosen option fills and rounds fully, the
                 // other keeps its inner corners tight against it.
                 Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     listOf(2, 4).forEachIndexed { index, count ->
                         val selected = session.board.preferences.count == count
-                        val inner by animateDpAsState(if (selected) 28.dp else 8.dp, fastSpatial(), label = "group shape")
+                        val inner by animateDpAsState(if (selected) 24.dp else 6.dp, fastSpatial(), label = "group shape")
                         val fill by animateColorAsState(if (selected) Ink else Tonal, fastEffects(), label = "group fill")
                         val label by animateColorAsState(if (selected) Panel else Ink, fastEffects(), label = "group label")
-                        val shape = if (index == 0) RoundedCornerShape(28.dp, inner, inner, 28.dp) else RoundedCornerShape(inner, 28.dp, 28.dp, inner)
-                        Box(Modifier.weight(1f).heightIn(min = 60.dp).clip(shape).background(fill)
+                        val shape = if (index == 0) RoundedCornerShape(24.dp, inner, inner, 24.dp) else RoundedCornerShape(inner, 24.dp, 24.dp, inner)
+                        Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(fill)
                             .testTag("count-$count")
                             .selectable(selected, role = Role.RadioButton) { session.setCount(count) }, contentAlignment = Alignment.Center) {
                             // With very large text the label shrinks to fit rather than breaking a word.
-                            BasicText("$count players", Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center),
+                            BasicText("$count players", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center),
                                 color = { label }, maxLines = 1,
-                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 16.sp, stepSize = .5.sp))
+                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp, stepSize = .5.sp))
                         }
                     }
                 }
             }
-            Section("Seats", "Energy above 10 is for decks that can hold extra energy. Counts stop at 9,999.") {
-                repeat(session.board.preferences.count) { id -> PlayerSettings(session, id) }
-            }
-            Section("Table") {
-                SwitchRow("Vibrate on taps", "A light tick for each change, a firmer one at the limit.",
-                    session.board.preferences.haptics, true, "haptics", segment(0, 1, 28.dp)) {
-                    session.setHaptics(it)
-                    if (it) feel(HapticFeedbackType.ToggleOn)
+            Section("Allow energy above 10", "For decks that can hold extra energy. Counts stop at 9,999.") {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val count = session.board.preferences.count
+                    repeat(count) { id -> PlayerSettings(session, id, segment(id, count, 20.dp)) }
                 }
             }
         }
@@ -674,8 +684,8 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, fe
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)
             .background(Brush.verticalGradient(listOf(Surface.copy(alpha = 0f), Surface))))
         }
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
-            PillButton("Done", Ink, Panel, Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag("done")) { session.showSetup(false) }
+        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
+            PillButton("Done", Ink, Panel, Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("done")) { session.showSetup(false) }
         }
     }
     }
@@ -684,45 +694,35 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, fe
 
 @Composable
 private fun Section(title: String, footnote: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, Modifier.padding(horizontal = 8.dp).semantics { heading() }, fontSize = 18.sp,
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, Modifier.padding(horizontal = 8.dp).semantics { heading() }, fontSize = 15.sp,
             fontWeight = FontWeight.Bold, color = Ink)
         content()
-        if (footnote != null) Text(footnote, Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, color = Muted, lineHeight = 18.sp)
+        if (footnote != null) Text(footnote, Modifier.padding(horizontal = 8.dp), fontSize = 12.sp, color = Muted, lineHeight = 16.sp)
     }
 }
 
+/** One compact row per seat, filled with the seat's colour as on the table, with its switch inline. */
 @Composable
-private fun PlayerSettings(session: TrackerSession, id: Int) {
+private fun PlayerSettings(session: TrackerSession, id: Int, shape: Shape) {
     val player = session.board.player(id)
     val seat = seatName(id, session.board.preferences.count)
-    // Two segments of one group: the seat, filled with its own colour as on the table, then its setting.
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(Modifier.fillMaxWidth().clip(segment(0, 2, 28.dp)).background(SEAT_VIVID[id]).heightIn(min = 64.dp)
-            .padding(horizontal = 22.dp, vertical = 12.dp).semantics(mergeDescendants = true) { heading() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(seat, Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = SEAT_DEEP[id])
-            Text(SEAT_COLOR_NAMES[id], fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SEAT_DEEP[id].copy(alpha = .75f))
+    val enabled = player.energy <= 10
+    Row(Modifier.fillMaxWidth().clip(shape).background(SEAT_VIVID[id]).testTag("limit-$id")
+        .toggleable(player.preference.allowAbove10, enabled = enabled, role = Role.Switch) { session.setLimit(id, it) }
+        .semantics { contentDescription = "Allow energy above 10 for $seat" }
+        .heightIn(min = 56.dp).padding(start = 20.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            // One text, so with large type it wraps between words rather than inside the colour's name.
+            Text(buildAnnotatedString {
+                append(seat)
+                append("  ")
+                withStyle(SpanStyle(fontSize = 13.sp, color = SEAT_DEEP[id].copy(alpha = .7f))) { append(SEAT_COLOR_NAMES[id]) }
+            }, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = SEAT_DEEP[id])
+            if (!enabled) Text("Lower energy to 10 before switching off.", fontSize = 12.sp, color = SEAT_DEEP[id], lineHeight = 16.sp)
         }
-        SwitchRow("Allow energy above 10",
-            if (player.energy > 10) "Lower energy to 10 before switching off." else null,
-            player.preference.allowAbove10, player.energy <= 10, "limit-$id", segment(1, 2, 28.dp),
-            "Allow energy above 10 for $seat") { session.setLimit(id, it) }
-    }
-}
-
-@Composable
-private fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, shape: Shape,
-    description: String = title, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(shape).background(Raised).testTag(tag).toggleable(checked, enabled = enabled, role = Role.Switch,
-            onValueChange = onChange)
-        .semantics { contentDescription = description }.heightIn(min = 68.dp).padding(horizontal = 22.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = if (enabled) Ink else InkSecondary)
-            if (detail != null) Text(detail, fontSize = 13.sp, color = Muted, lineHeight = 18.sp)
-        }
-        Toggle(checked, enabled)
+        Toggle(player.preference.allowAbove10, enabled)
     }
 }
 

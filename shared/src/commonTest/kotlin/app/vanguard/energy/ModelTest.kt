@@ -166,22 +166,21 @@ class ModelTest {
         val lowered = board.adjust(0, -10).setLimit(0, false)
         assertEquals(10, lowered.restore(board.energies).energies[0])
     }
-    @Test fun namesColorsAndHapticsPersist() {
+    @Test fun namesAndColorsPersist() {
         val store = MemoryStore()
         val session = TrackerSession(store)
         session.setName(1, "Aichi Sendou the Vanguard of Destiny")
-        session.setColor(1, PLAYER_COLORS[5]); session.setColor(2, "#ff0000"); session.setHaptics(true)
+        session.setColor(1, PLAYER_COLORS[5]); session.setColor(2, "#ff0000")
         val next = TrackerSession(store).board.preferences
         assertEquals("Aichi Sendou the Vanguar", next.players[1].name)
         assertEquals(PLAYER_COLORS[5], next.players[1].color)
         assertEquals(PLAYER_COLORS[2], next.players[2].color)
-        assertTrue(next.haptics)
         session.setName(0, "  ")
         assertEquals("Player 1", session.board.player(0).preference.label)
     }
-    @Test fun savesWithoutHapticsStillLoad() {
-        val older = PreferenceCodec.encode(Preferences(count = 4)).replace(",\"haptics\":false", "")
-        assertFalse(older.contains("haptics"))
+    @Test fun savesWithTheOldVibrateSettingStillLoad() {
+        val older = PreferenceCodec.encode(Preferences(count = 4)).removeSuffix("}") + ",\"haptics\":true}"
+        assertTrue(older.contains("haptics"))
         assertEquals(Preferences(count = 4), PreferenceCodec.decode(older))
     }
     @Test fun menuAndSetupInvalidateGestures() {

@@ -22,7 +22,7 @@ Each player's count sits above a bar of 10 cells in their seat colour, grouped i
 
 **Undo** reverses the last count change, including resets and New game, up to 50 steps back. In the menu, Undo names the seat by its colour, written in that colour, and shows the change (such as **Violet −1: 5 → 4**) and keeps the menu open, so several steps can be undone in a row. **New game** asks before returning everyone to zero.
 
-In **Setup**, choose two or four players. Each seat has a fixed colour (lime, violet, coral and cyan); Setup names seats by position (such as **Top left**) with their colour by name. Each counter stops at 10 by default. Enable a player's **Allow energy above 10** switch to allow up to 9,999. Lower their energy to 10 before switching it off. Changing settings never silently discards energy. **Vibrate on taps** is off by default; when on, it uses the system's light haptic feedback and needs no extra permission.
+In **Setup**, choose two or four players. Each seat has a fixed colour (lime, violet, coral and cyan); Setup names seats by position (such as **Top left**) with their colour by name. Each counter stops at 10 by default. Enable a player's **Allow energy above 10** switch to allow up to 9,999. Lower their energy to 10 before switching it off. Changing settings never silently discards energy.
 
 Preferences save automatically. Counts stay in memory when switching apps, locking the screen, or recreating an Android activity. A fresh launch resets all four counts, including hidden players. Android Back dismisses Setup or the menu, then closes the tracker. Both platforms request portrait orientation and keep the display awake while foregrounded. Setup scrolls while its Done button stays accessible.
 

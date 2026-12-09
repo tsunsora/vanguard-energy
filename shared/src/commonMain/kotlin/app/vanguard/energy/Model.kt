@@ -28,7 +28,6 @@ data class Preferences(
     val count: Int = 2,
     val players: List<PlayerPreference> = List(4) { PlayerPreference(it) },
     val flips: List<Boolean> = List(4) { false },
-    val haptics: Boolean = false,
 )
 data class Player(val preference: PlayerPreference, val energy: Int = 0) {
     val limit: Int get() = if (preference.allowAbove10) MAX_ENERGY else 10
@@ -59,7 +58,6 @@ data class Board(val preferences: Preferences = Preferences(), val energies: Lis
     }
     fun setName(id: Int, name: String) = updatePlayer(id) { it.copy(name = name.take(NAME_LENGTH)) }
     fun setColor(id: Int, color: String) = if (color !in PLAYER_COLORS) this else updatePlayer(id) { it.copy(color = color) }
-    fun setHaptics(enabled: Boolean) = copy(preferences = preferences.copy(haptics = enabled))
     private fun updatePlayer(id: Int, change: (PlayerPreference) -> PlayerPreference) = if (id !in 0..3) this else
         copy(preferences = preferences.copy(players = preferences.players.mapIndexed { index, player ->
             if (index == id) change(player) else player
@@ -112,7 +110,8 @@ object PreferenceCodec {
         if (count != 2 && count != 4) return Preferences()
         val players = parsePlayers(obj, legacy = false) ?: return Preferences()
         val flips = obj["flips"] as? JsonArray
-        return Preferences(count, players, List(4) { flips?.getOrNull(it).bool() }, obj["haptics"].bool())
+        // Saves from versions with a vibrate setting still carry "haptics"; it is ignored.
+        return Preferences(count, players, List(4) { flips?.getOrNull(it).bool() })
     }
     fun migrateLegacy(rawBoard: String?, rawTable: String?): Preferences {
         val obj = objectFrom(rawBoard)?.get("board") as? JsonObject
@@ -133,7 +132,6 @@ object PreferenceCodec {
             }) }
         }
         putJsonArray("flips") { preferences.flips.forEach { add(JsonPrimitive(it)) } }
-        put("haptics", preferences.haptics)
     }.toString()
 }
 
@@ -186,7 +184,6 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
     fun setLimit(id: Int, extended: Boolean) = update(board.setLimit(id, extended))
     fun setName(id: Int, name: String) = update(board.setName(id, name))
     fun setColor(id: Int, color: String) = update(board.setColor(id, color))
-    fun setHaptics(enabled: Boolean) = update(board.setHaptics(enabled))
     fun showSetup(open: Boolean) { cancelGestures(); setupOpen = open; if (open) menuOpen = false }
     fun showMenu(open: Boolean) { cancelGestures(); menuOpen = open }
     fun cancelGestures() { gestureEpoch++ }
