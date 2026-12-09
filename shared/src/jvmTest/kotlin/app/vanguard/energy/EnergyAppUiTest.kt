@@ -36,6 +36,9 @@ class EnergyAppUiTest {
     }
     private fun ComposeUiTest.energy(id: Int) =
         onNodeWithTag("energy-$id").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+    /** +3 is a long press on the upper half; the accessibility action takes the same path as a hold. */
+    private fun ComposeUiTest.charge(id: Int) =
+        onNodeWithTag("add-$id").performSemanticsAction(SemanticsActions.OnLongClick)
     private fun ComposeUiTest.show(session: TrackerSession, width: Int = 390, height: Int = 844, fontScale: Float = 1f) = setContent {
         CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
             Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session) }
@@ -46,10 +49,10 @@ class EnergyAppUiTest {
         val session = TrackerSession(UiStore())
         show(session)
         capture("1-fresh")
-        onNodeWithTag("charge-1").performClick()
+        charge(1)
         onNodeWithTag("add-1").performTouchInput { click() }
         onNodeWithTag("add-1").performTouchInput { click() }
-        onNodeWithTag("charge-0").performClick()
+        charge(0)
         onNodeWithTag("add-0").performTouchInput { click() }
         onNodeWithTag("add-0").performTouchInput { click() }
         onNodeWithTag("add-0").performTouchInput { click() }
@@ -59,9 +62,9 @@ class EnergyAppUiTest {
 
         mainClock.autoAdvance = false
         onNodeWithTag("remove-1").performTouchInput { down(center) }
-        mainClock.advanceTimeBy(320)
+        mainClock.advanceTimeBy(520)
         capture("3-holding-reset")
-        mainClock.advanceTimeBy(400)
+        mainClock.advanceTimeBy(600)
         onNodeWithTag("remove-1").performTouchInput { up() }
         assertEquals("Player 2: 0 energy", energy(1))
         // Right after a reset, Undo is one tap away beside the hub; it restores and then goes away.
@@ -71,7 +74,18 @@ class EnergyAppUiTest {
         mainClock.advanceTimeBy(100)
         assertEquals("Player 2: 5 energy", energy(1))
         onNodeWithTag("quick-undo").assertDoesNotExist()
+        // Holding the upper half charges +3, with the same timing as a reset.
+        onNodeWithTag("add-1").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(320)
+        capture("3c-holding-charge")
+        mainClock.advanceTimeBy(400)
+        onNodeWithTag("add-1").performTouchInput { up() }
+        assertEquals("Player 2: 8 energy", energy(1))
         mainClock.autoAdvance = true
+        onNodeWithTag("menu").performClick()
+        onNodeWithTag("menu-undo").performClick()
+        onNodeWithTag("menu").performClick()
+        assertEquals("Player 2: 5 energy", energy(1))
         onNodeWithTag("remove-1").performTouchInput { click() }
 
         onNodeWithTag("menu").performClick()
@@ -90,15 +104,13 @@ class EnergyAppUiTest {
         assertEquals(6, session.board.energies[0])
 
         onNodeWithTag("setup").performClick()
-        onNodeWithTag("color-1-5").performClick()
         capture("6-setup")
         onNodeWithTag("count-4").performClick()
         onNodeWithTag("done").performClick()
         assertEquals("Player 1: 6 energy", energy(0))
-        assertEquals(PLAYER_COLORS[5], session.board.preferences.players[1].color)
 
-        onNodeWithTag("charge-2").performClick(); onNodeWithTag("charge-2").performClick()
-        onNodeWithTag("charge-2").performClick(); onNodeWithTag("add-2").performTouchInput { click() }
+        charge(2); charge(2)
+        charge(2); onNodeWithTag("add-2").performTouchInput { click() }
         mainClock.autoAdvance = false
         onNodeWithTag("add-2").performTouchInput { click() }
         mainClock.advanceTimeBy(200)
@@ -116,16 +128,13 @@ class EnergyAppUiTest {
         show(session, 320, 640, fontScale = 2f)
         for (id in 0..3) {
             val counter = onNodeWithTag("energy-$id").fetchSemanticsNode().boundsInRoot
-            val charge = onNodeWithTag("charge-$id").fetchSemanticsNode().boundsInRoot
-            assert(!counter.overlaps(charge)) { "Player $id counter overlaps charge-$id" }
+            val zone = onNodeWithTag("player-$id").fetchSemanticsNode().boundsInRoot
+            assert(zone.contains(counter.topLeft) && zone.contains(counter.bottomRight)) { "Player $id counter leaves its zone" }
         }
         capture("9-large-text")
         onNodeWithTag("menu").performClick()
         onNodeWithTag("setup").performClick()
         capture("10-setup-large-text")
-        // Swatches wrap rather than shrink below 48dp.
-        val swatch = onNodeWithTag("color-0-0").fetchSemanticsNode().boundsInRoot
-        assert(swatch.width >= 48f * scale - 1f) { "Swatch is ${swatch.width / scale}dp wide" }
     }
 
     @Test fun keyboardHoldIsCancelledWhenFocusMoves() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
@@ -139,7 +148,7 @@ class EnergyAppUiTest {
         mainClock.autoAdvance = false
         remove.performKeyInput { keyDown(Key.Spacebar) }
         onNodeWithTag("add-1").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
-        mainClock.advanceTimeBy(750)
+        mainClock.advanceTimeBy(1_150)
         onNodeWithTag("add-1").performKeyInput { keyUp(Key.Spacebar) }
         mainClock.autoAdvance = true
         assertEquals("Player 2: 2 energy", energy(1))

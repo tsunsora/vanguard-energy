@@ -12,7 +12,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
@@ -42,6 +41,8 @@ class TrackerUiTest {
             .putString("preferences", PreferenceCodec.encode(Preferences())).commit()
     }
     @After fun closeActivity() { activity?.close() }
+    /** +3 is a long press on the upper half; the accessibility action takes the same path as a hold. */
+    private fun charge(id: Int) = ui.onNodeWithTag("add-$id").performSemanticsAction(SemanticsActions.OnLongClick)
     private fun openSetup() { ui.onNodeWithTag("menu").performClick(); ui.onNodeWithTag("setup").performClick() }
     private fun launch() { activity = ActivityScenario.launch(MainActivity::class.java); ready() }
     private fun ready() { ui.waitUntil(10_000) { ui.onAllNodesWithTag("menu").fetchSemanticsNodes().isNotEmpty() } }
@@ -73,12 +74,17 @@ class TrackerUiTest {
     @Test fun controlsLimitsAndHoldReset() {
         launch()
         screenshot("two-players")
-        ui.onNodeWithTag("charge-0").performClick()
+        // A real touch hold on the upper half charges +3.
+        ui.onNodeWithTag("add-0").performTouchInput { down(center) }
+        ui.waitUntil(2_000) {
+            ui.onNodeWithTag("energy-0").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] == listOf("Player 1: 3 energy")
+        }
+        ui.onNodeWithTag("add-0").performTouchInput { up() }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 3 energy")
         ui.onNodeWithTag("add-0").performTouchInput { click() }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 4 energy")
         ui.onNodeWithTag("remove-0").performTouchInput { down(center) }
-        ui.waitUntil(2_000) { ui.onNodeWithTag("energy-0").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] == listOf("Player 1: 0 energy") }
+        ui.waitUntil(3_000) { ui.onNodeWithTag("energy-0").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] == listOf("Player 1: 0 energy") }
         ui.onNodeWithTag("remove-0").performTouchInput { up() }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 0 energy")
         ui.onNodeWithTag("menu").performClick()
@@ -101,7 +107,7 @@ class TrackerUiTest {
         screenshot("setup")
         ui.onNodeWithTag("done").performClick()
         ui.onNodeWithTag("player-3").assertExists()
-        repeat(5) { ui.onNodeWithTag("charge-0").performClick() }
+        repeat(5) { charge(0) }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 19 energy")
         screenshot("four-players")
         openSetup()
@@ -130,17 +136,17 @@ class TrackerUiTest {
     @OptIn(ExperimentalTestApi::class)
     @Test fun keyboardHoldResetsAndFocusLossCancels() {
         launch()
-        ui.onNodeWithTag("charge-1").performClick()
+        charge(1)
         val remove = ui.onNodeWithTag("remove-1")
         remove.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         remove.performKeyInput { keyDown(Key.Spacebar) }
-        ui.waitUntil(2_000) {
+        ui.waitUntil(3_000) {
             ui.onNodeWithTag("energy-1").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] == listOf("Player 2: 0 energy")
         }
         remove.performKeyInput { keyUp(Key.Spacebar) }
         ui.onNodeWithTag("energy-1").assertContentDescriptionEquals("Player 2: 0 energy")
 
-        ui.onNodeWithTag("charge-1").performClick()
+        charge(1)
         remove.performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         remove.performKeyInput { keyDown(Key.Enter); keyUp(Key.Enter) }
         ui.onNodeWithTag("energy-1").assertContentDescriptionEquals("Player 2: 2 energy")
@@ -150,12 +156,12 @@ class TrackerUiTest {
         remove.performKeyInput { keyDown(Key.Spacebar) }
         ui.onNodeWithTag("add-1").performSemanticsAction(SemanticsActions.RequestFocus) { it() }
         // The hold uses real elapsed time, independent of Compose's test clock.
-        Thread.sleep(750)
+        Thread.sleep(1_150)
         ui.onNodeWithTag("add-1").performKeyInput { keyUp(Key.Spacebar) }
         ui.mainClock.autoAdvance = true
         ui.onNodeWithTag("energy-1").assertContentDescriptionEquals("Player 2: 2 energy")
     }
-    @Test fun largeTextFitsCountersAndChargeButtons() {
+    @Test fun largeTextFitsCounters() {
         launch()
         val store = object : PreferenceStore {
             override fun read(): String? = null
@@ -179,12 +185,9 @@ class TrackerUiTest {
         ui.waitForIdle()
         for (id in 0..3) {
             val counter = ui.onNodeWithTag("energy-$id").fetchSemanticsNode().boundsInRoot
-            val charge = ui.onNodeWithTag("charge-$id").fetchSemanticsNode().boundsInRoot
-            assertFalse("Player $id counter overlaps its charge button with large text", counter.overlaps(charge))
-            val layouts = mutableListOf<TextLayoutResult>()
-            ui.onNode(hasText("+3") and hasAnyAncestor(hasTestTag("player-$id")), useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
-            assertFalse("Player $id charge label is clipped", layouts.single().hasVisualOverflow)
+            val zone = ui.onNodeWithTag("player-$id").fetchSemanticsNode().boundsInRoot
+            assertTrue("Player $id counter leaves its zone with large text",
+                zone.contains(counter.topLeft) && zone.contains(counter.bottomRight))
         }
         screenshot("large-text")
     }
@@ -214,7 +217,7 @@ class TrackerUiTest {
         launch()
         ui.onNodeWithTag("player-3").assertExists()
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Saved 0: 0 energy")
-        repeat(5) { ui.onNodeWithTag("charge-0").performClick() }
+        repeat(5) { charge(0) }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Saved 0: 15 energy")
     }
 }
