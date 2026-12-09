@@ -1,12 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A bolt nearly full of energy: lit in the first seat colour below the charge line, an unlit cell above it. -->
+<!-- A seat's count over its cell bar: seven of ten cells lit, as on a player's panel. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
-    <group>
-        <clip-path android:pathData="M0 0 H512 V190.3 H0 Z"/>
-        <path android:pathData="M292 137.2 L185.8 279.4 L248.8 279.4 L220 374.8 L326.2 232.6 L263.2 232.6 Z" android:fillColor="#34373d" android:strokeColor="#34373d" android:strokeWidth="12.6" android:strokeLineJoin="round"/>
+    <group android:translateX="208.24" android:translateY="286" android:scaleX="0.18286" android:scaleY="-0.18286">
+        <path android:pathData="M121.98895263671875 0 394.83978271484375 614.3914794921875H25V700H497.39068603515625V626.8855590820312L226.80426025390625 0Z" android:fillColor="#1c1b18" android:strokeColor="#1c1b18" android:strokeWidth="22" android:strokeLineJoin="round"/>
     </group>
-    <group>
-        <clip-path android:pathData="M0 199.3 H512 V512 H0 Z"/>
-        <path android:pathData="M292 137.2 L185.8 279.4 L248.8 279.4 L220 374.8 L326.2 232.6 L263.2 232.6 Z" android:fillColor="#c9f76f" android:strokeColor="#c9f76f" android:strokeWidth="12.6" android:strokeLineJoin="round"/>
-    </group>
+    <path android:pathData="M126.00 318.00 H136.60 A6.0 6.0 0 0 1 136.60 330.00 H126.00 A6.0 6.0 0 0 1 126.00 318.00 Z M152.60 318.00 H163.20 A6.0 6.0 0 0 1 163.20 330.00 H152.60 A6.0 6.0 0 0 1 152.60 318.00 Z M179.20 318.00 H189.80 A6.0 6.0 0 0 1 189.80 330.00 H179.20 A6.0 6.0 0 0 1 179.20 318.00 Z M205.80 318.00 H216.40 A6.0 6.0 0 0 1 216.40 330.00 H205.80 A6.0 6.0 0 0 1 205.80 318.00 Z M232.40 318.00 H243.00 A6.0 6.0 0 0 1 243.00 330.00 H232.40 A6.0 6.0 0 0 1 232.40 318.00 Z M269.00 318.00 H279.60 A6.0 6.0 0 0 1 279.60 330.00 H269.00 A6.0 6.0 0 0 1 269.00 318.00 Z M295.60 318.00 H306.20 A6.0 6.0 0 0 1 306.20 330.00 H295.60 A6.0 6.0 0 0 1 295.60 318.00 Z" android:fillColor="#477a00"/>
+    <path android:pathData="M322.20 318.00 H332.80 A6.0 6.0 0 0 1 332.80 330.00 H322.20 A6.0 6.0 0 0 1 322.20 318.00 Z M348.80 318.00 H359.40 A6.0 6.0 0 0 1 359.40 330.00 H348.80 A6.0 6.0 0 0 1 348.80 318.00 Z M375.40 318.00 H386.00 A6.0 6.0 0 0 1 386.00 330.00 H375.40 A6.0 6.0 0 0 1 375.40 318.00 Z" android:fillColor="#1f000000"/>
 </vector>

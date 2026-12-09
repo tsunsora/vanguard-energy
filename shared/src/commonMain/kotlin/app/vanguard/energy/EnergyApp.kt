@@ -6,9 +6,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -60,32 +60,48 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /*
- * One neutral dark palette. Seat colours are the only hues on the table; the app's own chrome is
- * greyscale, with a single red reserved for the destructive New game confirmation.
+ * A light palette in the Material 3 Expressive manner, made for daylight. Each seat sits in its own tonal
+ * container on a darker neutral table, so the seats are set apart by colour and a clear gap rather than
+ * by outlines. The app's own chrome is neutral, with one red for the destructive New game confirmation.
+ * There is no dark mode.
  */
-private val Background = Color(0xff08090a)
-private val Panel = Color(0xff111214)
-private val Surface = Color(0xff141518)
-private val Raised = Color(0xff1c1d21)
-private val Track = Color(0xff2a2c31)
-private val Hairline = Color(0x12ffffff)
-private val Divider = Color(0x0fffffff)
-private val Ink = Color(0xfff4f4f5)
-private val InkSecondary = Color(0xffa1a1aa)
-private val Muted = Color(0xff71717a)
-private val Danger = Color(0xffe5484d)
-private val Scrim = Color(0xd9000000)
+private val Background = Color(0xffd9d7d0)      // surface dim: the table between the seats
+private val Panel = Color(0xffffffff)           // on-primary: thumbs and marks on dark fills
+private val Surface = Color(0xfff3f1ec)         // surface container: menu and Setup sheets
+private val Raised = Color(0xffffffff)          // surface container lowest: list segments, buttons
+private val Tonal = Color(0xffe6e3db)           // secondary container: quiet buttons, off switches
+private val Track = Color(0xffe6e3db)
+private val Outline = Color(0xff79766d)
+private val Hairline = Color(0x14000000)
+private val Ink = Color(0xff1c1b18)
+private val InkSecondary = Color(0xff4a4842)
+private val Muted = Color(0xff6c6a63)
+private val Danger = Color(0xffc4243a)
+private val Scrim = Color(0x6618181b)
 /** One curve for every decorative transition; the timed hold stays linear. */
 private val Ease = CubicBezierEasing(.22f, 1f, .36f, 1f)
 /** Holding to charge +3 is quick; holding to reset to 0 takes longer, as it throws more away. */
 private const val CHARGE_HOLD_MS = 600
 private const val RESET_HOLD_MS = 1_000
 /**
- * Each seat has a fixed colour, the first four in [PLAYER_COLORS]. A colour saved by an older version is
- * kept in preferences but no longer shown, so two seats can never end up looking alike.
+ * Each seat has a fixed colour. These are deeper shades of the first four [PLAYER_COLORS], dark enough
+ * to read on white (about 4.5:1 or more), so seat names written in them stay legible. A colour saved by
+ * an older version is kept in preferences but no longer shown, so two seats can never end up looking alike.
  */
 private val SEAT_COLOR_NAMES = listOf("Lime", "Violet", "Coral", "Cyan")
-private fun seatColor(id: Int) = Color(0xff000000 or PLAYER_COLORS[id].removePrefix("#").toLong(16))
+private val SEAT_COLORS = listOf(Color(0xff477a00), Color(0xff7255f0), Color(0xffc8441c), Color(0xff007784))
+private fun seatColor(id: Int) = SEAT_COLORS[id]
+/** Each seat's tonal container: a pale tone of its colour that fills the seat's panel. */
+private val SEAT_CONTAINERS = listOf(Color(0xffe4f2cb), Color(0xffebe5ff), Color(0xffffe4d9), Color(0xffd3eff2))
+
+/** Material 3 Expressive motion: springs, a bouncy fast one for small parts and a calmer one for panels. */
+private fun <T> fastSpatial() = spring<T>(dampingRatio = .6f, stiffness = 800f)
+private fun <T> defaultSpatial() = spring<T>(dampingRatio = .8f, stiffness = 380f)
+private fun <T> fastEffects() = spring<T>(dampingRatio = 1f, stiffness = 3800f)
+/** Expressive list segments: grouped rows share a container, with large outer and small inner corners. */
+private fun segment(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp) = RoundedCornerShape(
+    topStart = if (index == 0) outer else inner, topEnd = if (index == 0) outer else inner,
+    bottomStart = if (index == count - 1) outer else inner, bottomEnd = if (index == count - 1) outer else inner)
 /** Seats are named by where they sit, as seen with the phone upright (the way Setup reads). */
 private fun seatName(id: Int, count: Int) =
     if (count == 2) (if (id == 0) "Top seat" else "Bottom seat")
@@ -113,18 +129,18 @@ fun EnergyApp(session: TrackerSession) {
             titleLarge = default.titleLarge.copy(fontFamily = ui),
         )
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = Ink, onPrimary = Background, background = Background,
+    MaterialTheme(colorScheme = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background,
         surface = Surface, onSurface = Ink), typography = typography) {
       CompositionLocalProvider(LocalContentColor provides Ink, LocalTextStyle provides typography.bodyMedium) {
         val haptics = LocalHapticFeedback.current
         val feel: Feel = { if (session.board.preferences.haptics) haptics.performHapticFeedback(it) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(Background).windowInsetsPadding(WindowInsets.safeDrawing).padding(6.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Background).windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp)) {
             val board = session.board
             val overlay = session.menuOpen || session.setupOpen
             val hidden = if (overlay) Modifier.clearAndSetSemantics {} else Modifier
-            Column(Modifier.fillMaxSize().then(hidden), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxSize().then(hidden), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(2) { row ->
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         repeat(board.preferences.count / 2) { column ->
                             val id = row * (board.preferences.count / 2) + column
                             key(id) {
@@ -159,7 +175,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     val id = player.preference.id
     val name = player.preference.label
     val color = seatColor(id)
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(32.dp)
     // Holding the lower half resets; holding the upper half charges +3. Both fill over the hold time.
     var holding by remember { mutableStateOf(false) }
     val holdProgress by animateFloatAsState(if (holding) 1f else 0f,
@@ -209,9 +225,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         limitNotice = false
     }
 
-    // The panel carries a trace of the seat colour, so seats read apart even from the far side.
-    BoxWithConstraints(modifier.clip(shape).background(lerp(Panel, color, .035f))
-        .border(1.dp, Hairline, shape)
+    // Each seat fills its own tonal container, so neighbouring seats read apart even from the far side.
+    BoxWithConstraints(modifier.clip(shape).background(SEAT_CONTAINERS[id])
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
@@ -226,7 +241,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
             // Seat light: a soft wash of the seat colour rising from the player's own edge, brighter
             // as energy builds, so the state of the whole table reads from the corner of an eye.
-            val strength = .035f + .15f * light
+            val strength = .04f + .16f * light
             drawRect(Brush.radialGradient(listOf(color.copy(alpha = strength), color.copy(alpha = strength * .35f), Color.Transparent),
                 Offset(size.width / 2, size.height * 1.08f), size.maxDimension * .95f))
         }) {
@@ -335,7 +350,7 @@ private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit) 
     val groupGap = 10.dp.toPx()
     val cell = (size.width - gap * 8 - groupGap) / 10
     val radius = CornerRadius(size.height / 2)
-    val off = Color(0x17ffffff)
+    val off = Color(0x1f000000)
     // Above 10 the bar simply stays full; the number carries the rest. Between whole values (while
     // animating or draining) the edge cell fills partially, so the bar moves rather than blinks.
     for (i in 0 until 10) {
@@ -465,25 +480,26 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
 }
 
 /** The hub is drawn as a thin notch; its touch area is taller, so it stays an easy 48dp target. */
-private val HUB_WIDTH = 64.dp
-private val HUB_HEIGHT = 28.dp
+private val HUB_WIDTH = 68.dp
+private val HUB_HEIGHT = 32.dp
 private val HUB_TOUCH_HEIGHT = 48.dp
 
 @Composable
 private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    // Not a button laid on the table but the gap itself, widening into a notch that holds the dots:
-    // it is the table colour, with no fill or outline of its own. Pressed it lifts slightly; open, it
-    // fills white behind the close mark. The touch area extends above and below the notch.
-    val t by animateFloatAsState(if (open) 1f else 0f, spring(dampingRatio = .72f, stiffness = 520f), label = "hub")
+    // A small pill button sitting in the gap between the seats. Pressed, it squeezes and its corners
+    // tighten (the Expressive shape morph); open, it fills dark behind the close mark. The touch area
+    // extends above and below the pill.
+    val t by animateFloatAsState(if (open) 1f else 0f, fastSpatial(), label = "hub")
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
-    val squeeze by animateFloatAsState(if (pressed) .92f else 1f, spring(dampingRatio = .5f, stiffness = 600f), label = "hub press")
+    val squeeze by animateFloatAsState(if (pressed) .92f else 1f, fastSpatial(), label = "hub press")
+    val corner by animateIntAsState(if (pressed || open) 34 else 50, fastSpatial(), label = "hub shape")
     Box(modifier.size(HUB_WIDTH, HUB_TOUCH_HEIGHT).testTag("menu")
         .clickable(press, null, role = Role.Button, onClickLabel = if (open) "Close menu" else "Open menu", onClick = onClick)
         .semantics { contentDescription = if (open) "Close menu" else "Open menu" }, contentAlignment = Alignment.Center) {
     val lift by animateFloatAsState(if (pressed) 1f else 0f, tween(120), label = "hub lift")
-    Box(Modifier.size(HUB_WIDTH, HUB_HEIGHT).graphicsLayer { scaleX = squeeze; scaleY = squeeze }.clip(CircleShape)
-        .background(lerp(lerp(Background, Raised, lift), Ink, t.coerceIn(0f, 1f))),
+    Box(Modifier.size(HUB_WIDTH, HUB_HEIGHT).graphicsLayer { scaleX = squeeze; scaleY = squeeze }.clip(RoundedCornerShape(corner))
+        .background(lerp(lerp(Raised, Tonal, lift), Ink, t.coerceIn(0f, 1f))),
         contentAlignment = Alignment.Center) {
         // The three dots turn into a close mark: the hub is chrome, so it never borrows a seat colour.
         Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = 90f * t }) {
@@ -493,8 +509,8 @@ private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
                 drawCircle(lerp(InkSecondary, Ink, lift), 1.5f * s, Offset(x * s, 10f * s), alpha = 1f - shown)
             if (shown > 0f) {
                 val e = 5f * s + (1f - shown) * 3f * s
-                drawLine(Background, Offset(e, e), Offset(size.width - e, size.height - e), 1.6f * s, StrokeCap.Round, alpha = shown)
-                drawLine(Background, Offset(size.width - e, e), Offset(e, size.height - e), 1.6f * s, StrokeCap.Round, alpha = shown)
+                drawLine(Panel, Offset(e, e), Offset(size.width - e, size.height - e), 1.6f * s, StrokeCap.Round, alpha = shown)
+                drawLine(Panel, Offset(size.width - e, e), Offset(e, size.height - e), 1.6f * s, StrokeCap.Round, alpha = shown)
             }
         }
     }
@@ -508,7 +524,7 @@ private fun BoxScope.Menu(session: TrackerSession) {
     AnimatedVisibility(open, Modifier.matchParentSize(), enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
     Box(Modifier.fillMaxSize()) {
     var confirming by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(28.dp)
     // While closing, the scrim stops taking touches so the table is live again at once.
     Box(Modifier.fillMaxSize().background(Scrim).then(if (open) Modifier
         .clickable(interactionSource = null, indication = null, onClickLabel = "Close menu") { session.showMenu(false) } else Modifier))
@@ -518,34 +534,35 @@ private fun BoxScope.Menu(session: TrackerSession) {
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
             // The card grows out of the hub above it.
             Column(Modifier.animateEnterExit(
-                    enter = scaleIn(spring(dampingRatio = .78f, stiffness = 520f), .9f, TransformOrigin(.5f, -.1f)) +
-                        slideInVertically(spring(dampingRatio = .78f, stiffness = 520f)) { -it / 10 },
+                    enter = scaleIn(defaultSpatial(), .9f, TransformOrigin(.5f, -.1f)) +
+                        slideInVertically(defaultSpatial()) { -it / 10 },
                     exit = scaleOut(tween(160), .96f, TransformOrigin(.5f, -.1f)))
-                .fillMaxWidth().clip(shape).background(Surface).border(1.dp, Hairline, shape)
-                .animateContentSize(spring(dampingRatio = .9f, stiffness = 600f))
+                .fillMaxWidth().clip(shape).background(Surface)
+                .animateContentSize(defaultSpatial())
                 .verticalScroll(rememberScrollState())) {
                 if (confirming) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Start a new game?", fontWeight = FontWeight.SemiBold, fontSize = 16.sp,
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Start a new game?", fontWeight = FontWeight.SemiBold, fontSize = 22.sp, letterSpacing = (-0.01).em,
                             modifier = Modifier.semantics { heading() })
                         Text("Everyone goes back to 0. Undo can bring the counts back.", color = InkSecondary,
                             fontSize = 14.sp, lineHeight = 20.sp)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            PillButton("Cancel", Raised, Ink, Modifier.weight(1f)) { confirming = false }
+                            PillButton("Cancel", Tonal, Ink, Modifier.weight(1f)) { confirming = false }
                             PillButton("New game", Danger, Color.White, Modifier.weight(1f).testTag("confirm-new")) { session.newGame() }
                         }
                     }
                 } else {
                     val last = session.history.lastOrNull()
-                    // Plain words, no icons: three actions need no pictures to be told apart.
-                    MenuRow("Undo", last?.label ?: "Nothing to undo", last != null, "menu-undo",
-                        last?.seat?.let { SEAT_COLOR_NAMES[it] to seatColor(it) },
-                        last?.let { "Undo ${it.description}" }) { session.undo() }
-                    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Divider))
-                    MenuRow("New game", null, true, "menu-new") { confirming = true }
-                    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(1.dp).background(Divider))
-                    MenuRow("Setup", null, true, "setup") { session.showSetup(true) }
+                    // Plain words, no icons: three actions need no pictures to be told apart. The rows are
+                    // segments of one group, set apart by small gaps rather than divider lines.
+                    Column(Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        MenuRow("Undo", last?.label ?: "Nothing to undo", last != null, "menu-undo", segment(0, 3, 22.dp),
+                            last?.seat?.let { SEAT_COLOR_NAMES[it] to seatColor(it) },
+                            last?.let { "Undo ${it.description}" }) { session.undo() }
+                        MenuRow("New game", null, true, "menu-new", segment(1, 3, 22.dp)) { confirming = true }
+                        MenuRow("Setup", null, true, "setup", segment(2, 3, 22.dp)) { session.showSetup(true) }
+                    }
                 }
             }
         }
@@ -555,10 +572,10 @@ private fun BoxScope.Menu(session: TrackerSession) {
 }
 
 @Composable
-private fun MenuRow(title: String, detail: String?, enabled: Boolean, tag: String,
+private fun MenuRow(title: String, detail: String?, enabled: Boolean, tag: String, shape: Shape,
     seat: Pair<String, Color>? = null, description: String? = null, onClick: () -> Unit) {
     // Title over detail, so large text grows the row downwards instead of squeezing the title.
-    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)
+    Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(shape).background(Raised).testTag(tag)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier)
         .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -574,8 +591,12 @@ private fun MenuRow(title: String, detail: String?, enabled: Boolean, tag: Strin
 
 @Composable
 private fun PillButton(label: String, container: Color, content: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(50)).background(container)
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+    // Expressive buttons change shape when pressed: the pill's corners tighten, then spring back.
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val corner by animateIntAsState(if (pressed) 22 else 50, fastSpatial(), label = "button shape")
+    Box(modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(corner)).background(container)
+        .clickable(press, LocalIndication.current, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center) {
         Text(label, color = content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
@@ -591,36 +612,31 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, fe
         .clickable(interactionSource = null, indication = null, onClickLabel = "Close setup") { session.showSetup(false) } else Modifier))
     // The sheet rises from the bottom edge and settles without bouncing.
     Column(Modifier.align(Alignment.BottomCenter).animateEnterExit(
-            enter = slideInVertically(spring(dampingRatio = 1f, stiffness = 420f)) { it },
+            enter = slideInVertically(spring(dampingRatio = .9f, stiffness = 380f)) { it },
             exit = slideOutVertically(tween(240, easing = FastOutLinearInEasing)) { it })
         .widthIn(max = 480.dp).fillMaxWidth()
-        .heightIn(max = (availableHeight * .92f).coerceAtLeast(160.dp)).clip(shape).background(Surface).border(1.dp, Hairline, shape)
+        .heightIn(max = (availableHeight * .92f).coerceAtLeast(160.dp)).clip(shape).background(Surface)
         .semantics { paneTitle = "Setup" }) {
         // No close button or drag handle: Done, a tap outside and Back all close it.
-        Text("Setup", Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp).semantics { heading() },
-            fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.02).em)
+        Text("Setup", Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 12.dp).semantics { heading() },
+            fontSize = 32.sp, fontWeight = FontWeight.SemiBold, color = Ink, letterSpacing = (-0.02).em)
         Box(Modifier.weight(1f, fill = false)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             Section("Players") {
-                BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Background).padding(4.dp)) {
-                    // One indicator slides between the two options rather than each option lighting up.
-                    val segment = (maxWidth - 4.dp) / 2
-                    val index = if (session.board.preferences.count == 4) 1 else 0
-                    val x by animateDpAsState((segment + 4.dp) * index, spring(dampingRatio = .82f, stiffness = 620f), label = "segment")
-                    Box(Modifier.matchParentSize()) {
-                        Box(Modifier.offset(x = x).width(segment).fillMaxHeight().clip(RoundedCornerShape(12.dp))
-                            .background(Raised).border(1.dp, Hairline, RoundedCornerShape(12.dp)))
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(2, 4).forEach { count ->
-                            val selected = session.board.preferences.count == count
-                            val label by animateColorAsState(if (selected) Ink else Muted, tween(200), label = "segment label")
-                            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                                .testTag("count-$count")
-                                .selectable(selected, interactionSource = null, indication = null, role = Role.RadioButton) { session.setCount(count) }, contentAlignment = Alignment.Center) {
-                                Text("$count players", fontWeight = FontWeight.Medium, color = label)
-                            }
+                // An Expressive connected button group: the chosen option fills and rounds fully, the
+                // other keeps its inner corners tight against it.
+                Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    listOf(2, 4).forEachIndexed { index, count ->
+                        val selected = session.board.preferences.count == count
+                        val inner by animateDpAsState(if (selected) 28.dp else 8.dp, fastSpatial(), label = "group shape")
+                        val fill by animateColorAsState(if (selected) Ink else Raised, fastEffects(), label = "group fill")
+                        val label by animateColorAsState(if (selected) Panel else Ink, fastEffects(), label = "group label")
+                        val shape = if (index == 0) RoundedCornerShape(28.dp, inner, inner, 28.dp) else RoundedCornerShape(inner, 28.dp, 28.dp, inner)
+                        Box(Modifier.weight(1f).heightIn(min = 56.dp).clip(shape).background(fill)
+                            .testTag("count-$count")
+                            .selectable(selected, role = Role.RadioButton) { session.setCount(count) }, contentAlignment = Alignment.Center) {
+                            Text("$count players", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = label)
                         }
                     }
                 }
@@ -629,21 +645,19 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, fe
                 repeat(session.board.preferences.count) { id -> PlayerSettings(session, id) }
             }
             Section("Table") {
-                Card {
-                    SwitchRow("Vibrate on taps", "A light tick for each change, a firmer one at the limit.",
-                        session.board.preferences.haptics, true, "haptics") {
-                        session.setHaptics(it)
-                        if (it) feel(HapticFeedbackType.ToggleOn)
-                    }
+                SwitchRow("Vibrate on taps", "A light tick for each change, a firmer one at the limit.",
+                    session.board.preferences.haptics, true, "haptics", segment(0, 1)) {
+                    session.setHaptics(it)
+                    if (it) feel(HapticFeedbackType.ToggleOn)
                 }
             }
         }
         // Fades the cut-off row so the list reads as scrollable.
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(24.dp)
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Surface))))
+            .background(Brush.verticalGradient(listOf(Surface.copy(alpha = 0f), Surface))))
         }
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) {
-            PillButton("Done", Ink, Background, Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("done")) { session.showSetup(false) }
+            PillButton("Done", Ink, Panel, Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("done")) { session.showSetup(false) }
         }
     }
     }
@@ -653,17 +667,11 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, fe
 @Composable
 private fun Section(title: String, footnote: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(title, Modifier.padding(horizontal = 8.dp).semantics { heading() }, fontSize = 13.sp,
-            fontWeight = FontWeight.Medium, color = Muted)
+        Text(title, Modifier.padding(horizontal = 16.dp).semantics { heading() }, fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold, color = InkSecondary)
         content()
-        if (footnote != null) Text(footnote, Modifier.padding(horizontal = 8.dp), fontSize = 13.sp, color = Muted, lineHeight = 18.sp)
+        if (footnote != null) Text(footnote, Modifier.padding(horizontal = 16.dp), fontSize = 13.sp, color = Muted, lineHeight = 18.sp)
     }
-}
-
-@Composable
-private fun Card(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Raised).padding(horizontal = 16.dp, vertical = 6.dp),
-        content = content)
 }
 
 @Composable
@@ -671,43 +679,51 @@ private fun PlayerSettings(session: TrackerSession, id: Int) {
     val player = session.board.player(id)
     val color = seatColor(id)
     val seat = seatName(id, session.board.preferences.count)
-    Card {
-        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp).semantics(mergeDescendants = true) { heading() },
+    // Two segments of one group: the seat, shown in its own tonal colour, then its setting.
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(Modifier.fillMaxWidth().clip(segment(0, 2)).background(SEAT_CONTAINERS[id]).heightIn(min = 56.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp).semantics(mergeDescendants = true) { heading() },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(seat, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Ink)
-            Text(SEAT_COLOR_NAMES[id], fontSize = 13.sp, fontWeight = FontWeight.Medium, color = color)
+            Text(seat, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = Ink)
+            Text(SEAT_COLOR_NAMES[id], fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = color)
         }
-        Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(1.dp).background(Divider))
         SwitchRow("Allow energy above 10",
             if (player.energy > 10) "Lower energy to 10 before switching off." else null,
-            player.preference.allowAbove10, player.energy <= 10, "limit-$id",
+            player.preference.allowAbove10, player.energy <= 10, "limit-$id", segment(1, 2),
             "Allow energy above 10 for $seat") { session.setLimit(id, it) }
     }
 }
 
 @Composable
-private fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String,
+private fun SwitchRow(title: String, detail: String?, checked: Boolean, enabled: Boolean, tag: String, shape: Shape,
     description: String = title, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().testTag(tag).toggleable(checked, enabled = enabled, role = Role.Switch,
-            interactionSource = null, indication = null, onValueChange = onChange)
-        .semantics { contentDescription = description }.heightIn(min = 56.dp).padding(vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().clip(shape).background(Raised).testTag(tag).toggleable(checked, enabled = enabled, role = Role.Switch,
+            onValueChange = onChange)
+        .semantics { contentDescription = description }.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 15.sp, color = if (enabled) Ink else InkSecondary)
+            Text(title, fontSize = 16.sp, color = if (enabled) Ink else InkSecondary)
             if (detail != null) Text(detail, fontSize = 13.sp, color = Muted, lineHeight = 18.sp)
         }
         Toggle(checked, enabled)
     }
 }
 
-/** A plain two-state switch: light track when on, dark when off; the thumb slides. */
+/**
+ * A Material 3 switch: off, an outlined track with a small outlined thumb; on, a filled track with a
+ * larger white thumb. The thumb travels and grows on a bouncy spring.
+ */
 @Composable
 private fun Toggle(checked: Boolean, enabled: Boolean) {
-    val t by animateFloatAsState(if (checked) 1f else 0f, tween(180, easing = Ease), label = "toggle")
-    Canvas(Modifier.size(44.dp, 26.dp).graphicsLayer { alpha = if (enabled) 1f else .4f }) {
+    val t by animateFloatAsState(if (checked) 1f else 0f, fastSpatial(), label = "toggle")
+    Canvas(Modifier.size(52.dp, 32.dp).graphicsLayer { alpha = if (enabled) 1f else .38f }) {
         val r = size.height / 2
-        drawRoundRect(lerp(Track, Ink, t), cornerRadius = CornerRadius(r))
+        val on = t.coerceIn(0f, 1f)
+        drawRoundRect(lerp(Track, Ink, on), cornerRadius = CornerRadius(r))
+        if (on < 1f) drawRoundRect(Outline, cornerRadius = CornerRadius(r), alpha = 1f - on,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+        val thumb = (8.dp + 4.dp * t).toPx()
         val x = r + (size.width - 2 * r) * t
-        drawCircle(lerp(InkSecondary, Background, t), r - 3.dp.toPx(), Offset(x, r))
+        drawCircle(lerp(Outline, Panel, on), thumb, Offset(x, r))
     }
 }

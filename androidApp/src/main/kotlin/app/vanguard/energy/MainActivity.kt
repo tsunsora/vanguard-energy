@@ -26,14 +26,14 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             val session = model.session
-            if (session == null) Box(Modifier.fillMaxSize().background(Color(0xff08090a)), contentAlignment = Alignment.Center) {
-                Text("Vanguard Energy", color = Color(0xffc9f76f))
+            if (session == null) Box(Modifier.fillMaxSize().background(Color(0xffe8e7e2)), contentAlignment = Alignment.Center) {
+                Text("Vanguard Energy", color = Color(0xff18181b))
             } else {
                 BackHandler {
                     when {
