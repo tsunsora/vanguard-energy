@@ -73,15 +73,15 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
      * Setup's button with [force], which always asks and reports what it found.
      */
     fun checkForUpdate(force: Boolean = false) {
-        if (checking) return
+        if (checking || available?.working != null) return
         checking = true
         if (force) status = "Checking…"
         publish()
         viewModelScope.launch {
             val outcome = try { updater.check(force) } finally { checking = false }
             when (outcome) {
-                // A problem opening the page stays shown until the same version is offered afresh.
-                is Updater.Outcome.Found -> { status = null; if (available?.version != outcome.version) offer(outcome.version, problem = null) }
+                // A problem with the last attempt stays shown until a different version is offered.
+                is Updater.Outcome.Found -> { status = null; if (available?.version != outcome.release.version) offer(outcome.release) }
                 is Updater.Outcome.UpToDate -> status = if (force) "Up to date" else status
                 is Updater.Outcome.Failed -> if (force) status = outcome.reason
                 Updater.Outcome.Skipped -> Unit
@@ -94,9 +94,28 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         updates = AppUpdates(updater.installedVersion, status, checking, available) { checkForUpdate(force = true) }
     }
 
-    /** Offers [version]; choosing it opens the release page, where the player downloads and installs it. */
-    private fun offer(version: String, problem: String?) {
-        available = AppUpdate(version, problem) { offer(version, updater.openDownloadPage()) }
+    /** Offers [release]; [working] says what an update in progress is doing, [problem] why the last one stopped. */
+    private fun offer(release: Updater.Release, working: String? = null, problem: String? = null) {
+        available = AppUpdate(release.version, working, problem) { update(release) }
         publish()
+    }
+
+    /** Downloads, checks and installs [release], started only by the player from the menu or Setup. */
+    private fun update(release: Updater.Release) {
+        if (available?.working != null) return
+        offer(release, working = "Downloading…")
+        viewModelScope.launch {
+            val file = try {
+                updater.download(release) { percent -> viewModelScope.launch { offer(release, working = "Downloading $percent%") } }
+            } catch (e: Updater.Problem) {
+                // Queued behind any progress still on its way, so the reason is what stays shown.
+                viewModelScope.launch { offer(release, problem = e.message) }
+                return@launch
+            }
+            viewModelScope.launch {
+                offer(release, working = "Installing…")
+                updater.install(file) { failure -> viewModelScope.launch { offer(release, problem = failure) } }
+            }
+        }
     }
 }

@@ -1,1 +1,5 @@
-<resources><string name="app_name">Vanguard Energy</string></resources>
+<resources>
+    <string name="app_name">Vanguard Energy</string>
+    <!-- Under the icon on the home screen, where the full name is cut short. -->
+    <string name="launcher_name">VG Energy</string>
+</resources>

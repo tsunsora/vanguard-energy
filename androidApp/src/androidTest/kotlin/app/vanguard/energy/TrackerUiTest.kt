@@ -188,6 +188,21 @@ class TrackerUiTest {
         }
         screenshot("large-text")
     }
+    @Test fun updaterReadsSignersAndRefusesWhatIsNotNewer() {
+        // The installed app's own APK passes the package and signer checks, and stops at the version.
+        val updater = Updater(context)
+        assertEquals("The download isn't newer than this version.", updater.trustProblem(File(context.applicationInfo.sourceDir)))
+        // The test APK is another package.
+        assertEquals("The download is a different app, so it wasn't kept.",
+            updater.trustProblem(File(instrumentation.context.applicationInfo.sourceDir)))
+        assertEquals("The download isn't a readable Android app.", updater.trustProblem(File(context.cacheDir, "missing.apk")))
+        // Same key, or a key the installed one handed over to; never an unrelated key.
+        assertTrue(Updater.signersMatch(setOf("old"), setOf("old"), emptySet()))
+        assertTrue(Updater.signersMatch(setOf("old"), setOf("new"), setOf("old", "new")))
+        assertFalse(Updater.signersMatch(setOf("old"), setOf("new"), setOf("new")))
+        assertFalse(Updater.signersMatch(setOf("old"), setOf("new"), emptySet()))
+        assertFalse(Updater.signersMatch(emptySet(), emptySet(), emptySet()))
+    }
     @Test fun importsActualLegacyWebViewPreferences() {
         val latch = CountDownLatch(1)
         val players = (0..3).joinToString(",") { id ->

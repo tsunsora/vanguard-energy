@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Only to ask GitHub for the latest release's version; see Updater. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only to check GitHub for new releases and download one when the player asks; see Updater. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- For the update the player starts from the menu or Setup. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:ignore="RequestInstallPackagesPolicy" />
+    <!-- From Android 12, lets an update install without a prompt once the app has updated itself. -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <application android:allowBackup="false" android:fullBackupContent="false" android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name" android:supportsRtl="true" android:theme="@style/AppTheme">
+        <!-- The home screen cuts the full name short, so the launcher shows a shorter one. -->
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+            android:label="@string/launcher_name"
             android:screenOrientation="portrait">
             <property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true" />
             <intent-filter>
@@ -14,5 +20,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <receiver android:name=".InstallResult" android:exported="false" />
     </application>
 </manifest>

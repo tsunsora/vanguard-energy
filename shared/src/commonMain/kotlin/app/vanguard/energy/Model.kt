@@ -61,15 +61,16 @@ data class Board(val preferences: Preferences = Preferences(), val energies: Lis
 }
 
 /**
- * A newer version of the app that the player can get from the menu or Setup. [open] takes them to its
- * download page; [problem] says why that did not work the last time.
+ * A newer version of the app that the player can install from the menu or Setup. [install] downloads,
+ * checks and installs it; while that runs, [working] says what it is doing ("Downloading 40%",
+ * "Installing…"). [problem] says why the last attempt did not finish.
  */
-class AppUpdate(val version: String, val problem: String?, val open: () -> Unit)
+class AppUpdate(val version: String, val working: String?, val problem: String?, val install: () -> Unit)
 
 /**
  * The app's update state for Setup: the [installed] version, a short [status] ("Up to date",
  * "Checking…", or why the last check stopped), whether a check is [busy], any update [available]
- * to get, and [check] to look now.
+ * to install, and [check] to look now.
  */
 class AppUpdates(val installed: String, val status: String?, val busy: Boolean, val available: AppUpdate?, val check: () -> Unit)
 
