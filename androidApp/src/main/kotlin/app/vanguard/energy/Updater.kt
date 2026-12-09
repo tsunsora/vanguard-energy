@@ -65,17 +65,19 @@ class Updater(private val context: Context) {
             return@withContext Outcome.Failed("Couldn't reach GitHub. Check the connection.")
         }
         prefs.edit().putLong("checked", now).apply()
-        val version = release["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v")
+        // GitHub's answer is read defensively: a field of an unexpected kind is treated as missing.
+        fun JsonObject.text(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+        val version = release.text("tag_name")?.removePrefix("v")
             ?: return@withContext Outcome.Failed("The latest release has no version.")
         if (!newer(version, current.versionName)) return@withContext Outcome.UpToDate(version)
-        val assets = release["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
-        fun asset(name: String) = assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == name }
-        val apk = asset(APK)?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+        val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        fun asset(name: String) = assets.firstOrNull { it.text("name") == name }
+        val apk = asset(APK)?.text("browser_download_url")
             ?: return@withContext Outcome.Failed("Release $version has no Android app attached.")
         try {
             // GitHub records each asset's digest; the published .sha256 file is the fallback.
-            val expected = asset(APK)?.get("digest")?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")
-                ?: asset("$APK.sha256")?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+            val expected = asset(APK)?.text("digest")?.removePrefix("sha256:")
+                ?: asset("$APK.sha256")?.text("browser_download_url")
                     ?.let { get(it).decodeToString().trim().substringBefore(' ').trim() }
                 ?: return@withContext Outcome.Failed("Release $version has no checksum, so it wasn't downloaded.")
             val bytes = get(apk, MAX_APK_BYTES)

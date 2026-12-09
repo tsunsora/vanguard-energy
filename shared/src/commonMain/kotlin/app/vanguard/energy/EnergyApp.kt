@@ -5,6 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
@@ -22,7 +23,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -35,6 +36,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -95,6 +98,8 @@ private val Ease = CubicBezierEasing(.22f, 1f, .36f, 1f)
  * a touch (the count rolling, a ripple leaving the finger).
  */
 private val Release = CubicBezierEasing(.35f, 0f, .1f, 1f)
+/** Arrives a little past its size and settles back, for the hub popping in as the app opens. */
+private val Pop = CubicBezierEasing(.34f, 1.56f, .64f, 1f)
 /** Holding to charge +3 is quick; holding to reset to 0 takes longer, as it throws more away. */
 private const val CHARGE_HOLD_MS = 600
 private const val RESET_HOLD_MS = 1_000
@@ -136,6 +141,38 @@ private fun seatName(id: Int, count: Int) =
 /** DM Sans is variable: the UI uses its text cut, the counts its heavy display cut (optical size 40). */
 private class Type(val ui: FontFamily, val display: FontFamily)
 
+private val Colors = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background, surface = Surface, onSurface = Ink)
+
+/*
+ * Opening. The system's launch screen shows the app's mark, a green bolt, centred on white. The first
+ * frame drawn here is that same picture, so nothing jumps; then the bolt draws in to the hub while the
+ * seats settle into place one after another, and each seat's light surges up once in its colour and
+ * falls back to its ember. It plays once per launch, takes under a second, and never blocks a touch.
+ */
+private const val INTRO_MS = 900
+/** The launch screens (Android's splash and window background, iOS's launch image) use this size too. */
+private val MARK_SIZE = 288.dp
+/** The share of the opening, from 0 to 1, that a part starting at [start] and lasting [length] has done. */
+private fun part(progress: Float, start: Float, length: Float) = ((progress - start) / length).coerceIn(0f, 1f)
+/** A seat's opening surge at [t]: a quick rise and a long, soft fall back to nothing. */
+private fun surgeOf(t: Float) = if (t <= 0f || t >= 1f) 0f
+    else if (t < .3f) Ease.transform(t / .3f) else 1f - Release.transform((t - .3f) / .7f)
+
+/** The app icon's bolt, drawn as on the icon's 512-unit grid. */
+private fun DrawScope.drawMark() {
+    val s = size.minDimension / 512f
+    val bolt = Path().apply { moveTo(300f * s, 146f * s); lineTo(206f * s, 262f * s); lineTo(316f * s, 250f * s); lineTo(212f * s, 366f * s) }
+    drawPath(bolt, SEAT_CORE[0], style = Stroke(42f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+}
+
+/** The launch screen's picture, for a host to show while the tracker is not ready yet. */
+@Composable
+fun LaunchScreen() {
+    Box(Modifier.fillMaxSize().background(Background), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(MARK_SIZE)) { drawMark() }
+    }
+}
+
 @Composable
 fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
     val update = updates?.available
@@ -149,17 +186,26 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
     // Counts are set heavy, in the display cut, so they hold up from across a table in sunlight.
     val display = FontFamily(Font(Res.font.dm_sans, FontWeight.Bold,
         variationSettings = FontVariation.Settings(FontVariation.weight(700), FontVariation.Setting("opsz", 40f))))
-    val type = Type(ui, display)
-    val typography = Typography().let { default ->
-        default.copy(
-            bodyLarge = default.bodyLarge.copy(fontFamily = ui),
-            bodyMedium = default.bodyMedium.copy(fontFamily = ui, letterSpacing = 0.sp),
-            labelLarge = default.labelLarge.copy(fontFamily = ui),
-            titleLarge = default.titleLarge.copy(fontFamily = ui),
-        )
+    val type = remember(ui, display) { Type(ui, display) }
+    val typography = remember(ui) {
+        Typography().let { default ->
+            default.copy(
+                bodyLarge = default.bodyLarge.copy(fontFamily = ui),
+                bodyMedium = default.bodyMedium.copy(fontFamily = ui, letterSpacing = 0.sp),
+                labelLarge = default.labelLarge.copy(fontFamily = ui),
+                titleLarge = default.titleLarge.copy(fontFamily = ui),
+            )
+        }
     }
-    MaterialTheme(colorScheme = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background,
-        surface = Surface, onSurface = Ink), typography = typography) {
+    // The opening, as one linear clock; each part reads its own stretch of it while drawing, so it
+    // costs no recomposition. A rebuilt screen (the session outlives it) starts already open.
+    val intro = remember { Animatable(if (session.introShown) 1f else 0f) }
+    LaunchedEffect(intro) {
+        session.introShown = true
+        intro.animateTo(1f, tween(INTRO_MS, easing = LinearEasing))
+    }
+    val opening by remember { derivedStateOf { intro.value < 1f } }
+    MaterialTheme(colorScheme = Colors, typography = typography) {
       CompositionLocalProvider(LocalContentColor provides Ink, LocalTextStyle provides typography.bodyMedium) {
         // Three layers: the table inside the safe area, one scrim over the whole screen edge to edge, and
         // the hub, menu and Setup above it. The table and the hub share the same padding, so the hub
@@ -183,8 +229,14 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
                         repeat(count / 2) { column ->
                             val id = row * (count / 2) + column
                             key(id) {
+                                // Seats arrive in reading order, each from slightly smaller.
+                                val arrive = if (!opening) Modifier else Modifier.graphicsLayer {
+                                    val p = part(intro.value, .06f + id * .07f, .42f)
+                                    alpha = (p * 2.5f).coerceAtMost(1f)
+                                    val s = .9f + .1f * Ease.transform(p); scaleX = s; scaleY = s
+                                }
                                 PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, type,
-                                    Modifier.weight(1f).fillMaxHeight())
+                                    { part(intro.value, .2f + id * .07f, .59f) }, Modifier.weight(1f).fillMaxHeight().then(arrive))
                             }
                         }
                     }
@@ -203,11 +255,23 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
             Menu(session, update)
             // The hub sits above the scrim to close the menu, but steps aside while Setup is open, which
             // has its own ways out: Done, a tap outside, and Back.
-            AnimatedVisibility(!session.setupOpen, Modifier.align(Alignment.Center), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
+            // In the opening, the hub pops out of the bolt as it draws in.
+            val pop = if (!opening) Modifier else Modifier.graphicsLayer {
+                val p = part(intro.value, .14f, .36f)
+                alpha = (p * 3f).coerceAtMost(1f)
+                val s = .4f + .6f * Pop.transform(p); scaleX = s; scaleY = s
+            }
+            AnimatedVisibility(!session.setupOpen, Modifier.align(Alignment.Center).then(pop), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
                 Hub(session.menuOpen, update != null, Modifier) { session.showMenu(!session.menuOpen) }
             }
           }
           SetupSheet(session, screenHeight, updates)
+          // The launch screen's bolt, in the same place and size, gathering into the hub.
+          if (opening) Canvas(Modifier.align(Alignment.Center).size(MARK_SIZE).graphicsLayer {
+              val p = part(intro.value, 0f, .3f)
+              alpha = 1f - p * p
+              val s = 1f - .72f * Release.transform(p); scaleX = s; scaleY = s
+          }) { drawMark() }
           Box(safe) {
             session.saveWarning?.let { warning ->
                 Row(Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 420.dp).clip(RoundedCornerShape(14.dp))
@@ -225,7 +289,7 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
 
 @Composable
 private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
-    interactive: Boolean, session: TrackerSession, type: Type, modifier: Modifier) {
+    interactive: Boolean, session: TrackerSession, type: Type, opening: () -> Float, modifier: Modifier) {
     val id = player.preference.id
     val name = player.preference.label
     val deep = Ink
@@ -340,28 +404,36 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     val charged = player.energy >= 10
     // A neutral panel; only the energy inside it carries the seat's colour.
     BoxWithConstraints(modifier.clip(shape).background(Seat)
-        .edgeGlow(id, charged, rotated, maxOf(drainOf(hold.value), afterDrain.value))
+        .edgeGlow(id, charged, rotated) { maxOf(drainOf(hold.value), afterDrain.value) }
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
         val density = LocalDensity.current
         fun Dp.sp() = with(density) { toSp() }
+        // Everything that moves every frame (the light, the cells, a hold's progress) is read where it
+        // is drawn, not here, so a seat in motion redraws without being recomposed. Only the moments
+        // that change what the seat says are read here.
         // A quick tap also starts the hold timer, so feedback waits until it is clearly a hold.
-        val drain = drainOf(hold.value)
+        val resetting by remember { derivedStateOf { drainOf(hold.value) > .1f } }
         // The preview keeps its reach after the hold ends and only fades; the notice shows only while held.
-        val chargeReach = drainOf(chargeHold.value)
-        val charge = if (charging) chargeReach else 0f
-        // Cells fill and empty smoothly; the hold drains them directly, without lag.
-        val shown = cells.value
+        val chargeShowing by remember { derivedStateOf { drainOf(chargeHold.value) > .1f } }
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
         // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
         // once it settles: concentrated in motion, diffuse at rest.
         // Charging counts as moving too, so the crest leads the light up and eases off after it lands.
-        val crest by animateFloatAsState(maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) chargeReach else 0f),
-            tween(220, easing = LinearEasing), label = "crest")
-        val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach
-        val light = raised.coerceIn(0f, 1f) * (1f - drain)
+        val crest = remember { Animatable(0f) }
+        LaunchedEffect(crest) {
+            snapshotFlow {
+                // Speed is not observable by itself; the value and the running flag change with it.
+                level.value; level.isRunning
+                maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) drainOf(chargeHold.value) else 0f)
+            }.collect { target -> launch { crest.animateTo(target, tween(220, easing = LinearEasing)) } }
+        }
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
+            val drain = drainOf(hold.value)
+            val chargeReach = drainOf(chargeHold.value)
+            val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach
+            val light = raised.coerceIn(0f, 1f) * (1f - drain)
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
             fun rise(amount: Float, alpha: Float, sharp: Float) {
@@ -387,7 +459,10 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         Size(size.width, crest * 1.06f), alpha = alpha * sharp * depth)
                 }
             }
-            rise(light, 1f, crest)
+            // As the app opens, the light comes on from nothing and surges up once before settling.
+            val boot = opening()
+            val surge = surgeOf(boot)
+            rise((light + .2f * surge).coerceAtMost(1f), (boot * 4f).coerceAtMost(1f), maxOf(crest.value, .7f * surge))
         }) {
             Column(Modifier.fillMaxSize()) {
                 EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, SEAT_GLOW[id],
@@ -407,10 +482,10 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             val noticeDp = (numberDp * .17f).coerceIn(14.dp, 24.dp)
             val full = player.limit == 10 && player.energy == 10
             val notice = when {
-                drain > .1f -> "Reset"
+                resetting -> "Reset"
                 // Not just while held: in the frame the charge lands, "+3" carries straight on into the
                 // running total ("+3") with no gap.
-                chargeReach > .1f -> "+3"
+                chargeShowing -> "+3"
                 limitNotice -> "Max ${player.limit}"
                 deltaText != null -> deltaText
                 full -> "Max 10"
@@ -421,7 +496,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 .offset { IntOffset(shake.value.dp.roundToPx(), 0) },
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 val noticeColor = when {
-                    drain > .1f || charge > .1f || limitNotice || (deltaText == null && full) -> deep
+                    resetting || (charging && chargeShowing) || limitNotice || (deltaText == null && full) -> deep
                     else -> deep.copy(alpha = .72f)
                 }
                 // Keyed by its words alone: when only the emphasis changes, the colour eases instead.
@@ -453,7 +528,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         // Alpha is applied per draw, not through an offscreen layer the size of this box,
                         // which would cut off the parts of the digits that overflow it.
                         compositingStrategy = CompositingStrategy.ModulateAlpha
-                        val dim = maxOf(drain, afterDrain.value)
+                        val dim = maxOf(drainOf(hold.value), afterDrain.value)
                         alpha = 1f - dim * .6f; val s = 1f - dim * .04f; scaleX = s; scaleY = s
                     },
                     contentAlignment = Alignment.Center) {
@@ -486,8 +561,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 val cellsHeight = (numberDp * .07f).coerceIn(5.dp, 9.dp)
                 Canvas(Modifier.size(cellsWidth, cellsHeight).clearAndSetSemantics {}) {
                     // While +3 charges, the cells it will light fill in ahead of the count, faintly.
-                    val previewReach = if (charging) chargeReach else previewHeld
-                    drawCells(shown * (1f - drain), deep, chargeFrom + (chargeTo - chargeFrom) * previewReach, chargeFade.value)
+                    // Cells fill and empty smoothly; the hold drains them directly, without lag.
+                    val previewReach = if (charging) drainOf(chargeHold.value) else previewHeld
+                    drawCells(cells.value * (1f - drainOf(hold.value)), deep, chargeFrom + (chargeTo - chargeFrom) * previewReach, chargeFade.value)
                 }
             }
 
@@ -502,10 +578,10 @@ private fun drainOf(hold: Float) = ((hold - .15f) / .85f).coerceIn(0f, 1f)
  * A full seat's edge. Once, when the seat reaches 10, the seat's light rises up both sides from the
  * player's own edge, a bright head leading each, and the two meet across the far edge; the heads fade
  * and a steady glow stays on the rim, sharp at the edge and hazing inwards. Nothing moves after that.
- * [dim] is how far a reset hold has drained the seat.
+ * [dim] is how far a reset hold has drained the seat, read as the rim is drawn.
  */
 @Composable
-private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: Float): Modifier {
+private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: () -> Float): Modifier {
     val rise = remember { Animatable(if (charged) 1f else 0f) }
     val settle = remember { Animatable(if (charged) 1f else 0f) }
     // A reset that empties a full seat has already dimmed the rim; it then goes out without returning.
@@ -513,10 +589,9 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
     val shownAnim = remember { Animatable(if (charged) 1f else 0f) }
     LaunchedEffect(charged) {
         if (charged) shownAnim.animateTo(1f, tween(120, easing = Ease))
-        else if (latestDim > .5f) shownAnim.snapTo(0f)
+        else if (latestDim() > .5f) shownAnim.snapTo(0f)
         else shownAnim.animateTo(0f, tween(400, easing = Ease))
     }
-    val shown = shownAnim.value
     // Plays each time the seat newly reaches 10, not when it is already full as the screen appears.
     var wasCharged by remember { mutableStateOf(charged) }
     LaunchedEffect(charged) {
@@ -527,19 +602,28 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
         rise.animateTo(1f, tween(850, easing = CubicBezierEasing(.3f, 0f, .2f, 1f)))
         settle.animateTo(1f, tween(900, easing = Ease))
     }
-    return drawWithContent {
-        drawContent()
-        val strength = shown * (1f - dim)
-        if (strength <= 0f) return@drawWithContent
+    return drawWithCache {
         val radius = 36.dp.toPx()
         val glow = SEAT_GLOW[id]
         val hot = lerp(glow, Color.White, .7f)
-        val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
-        fun ring(width: Float): Path {
-            val inner = Path().apply { addRoundRect(RoundRect(width, width, size.width - width, size.height - width,
-                CornerRadius((radius - width).coerceAtLeast(0f)))) }
-            return Path.combine(PathOperation.Difference, outer, inner)
+        val rings = 10
+        // The rings are cut once for this size, the first time the rim lights, not on every frame.
+        var cut: List<Path>? = null
+        fun cutRings(): List<Path> {
+            val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
+            return List(rings) { i ->
+                val t = i / (rings - 1f)
+                val width = (30.dp * (1f - t) + 3.dp * t).toPx()
+                val inner = Path().apply { addRoundRect(RoundRect(width, width, size.width - width, size.height - width,
+                    CornerRadius((radius - width).coerceAtLeast(0f)))) }
+                Path.combine(PathOperation.Difference, outer, inner)
+            }
         }
+        onDrawWithContent {
+        drawContent()
+        val strength = shownAnim.value * (1f - dim())
+        if (strength <= 0f) return@onDrawWithContent
+        val paths = cut ?: cutRings().also { cut = it }
         // The lit part runs from the player's edge up to the leading line; above it the rim is dark.
         val h = size.height
         val lead = h * (1f - rise.value)
@@ -547,15 +631,13 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
         val headAlpha = 1f - settle.value
         // The light comes from the player's side: for a seat facing the other way, that is the top.
         scale(1f, if (rotated) -1f else 1f, center) {
-            val rings = 10
             for (i in 0 until rings) {
                 val t = i / (rings - 1f)
-                val w = (30.dp * (1f - t) + 3.dp * t).toPx()
                 val alpha = (if (i == rings - 1) .95f else .07f + .05f * t) * strength
                 // The rim's front is crisp; the haze inside it feathers, so the glow never cuts off square.
                 val feather = h * (.02f + .18f * (1f - t))
                 val front = .05f + .4f * (1f - t)
-                clipPath(ring(w)) {
+                clipPath(paths[i]) {
                     drawRect(Brush.verticalGradient(listOf(glow.copy(alpha = 0f), glow), startY = lead, endY = lead + feather),
                         Offset(0f, lead), Size(size.width, h - lead), alpha = alpha)
                     if (headAlpha > 0f) drawRect(Brush.verticalGradient(
@@ -565,6 +647,7 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
                         Offset(0f, lead - head * .05f), Size(size.width, head * 1.05f), alpha = alpha * headAlpha)
                 }
             }
+        }
         }
     }
 }
@@ -998,6 +1081,9 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, up
         .widthIn(max = 480.dp).fillMaxWidth()
         .heightIn(max = (availableHeight * .9f).coerceAtLeast(160.dp)).clip(shape).background(Surface)
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+        // The sheet takes its own touches: a tap on its title or margins must not fall through to the
+        // scrim behind it and close Setup.
+        .pointerInput(Unit) { detectTapGestures { } }
         .semantics { paneTitle = "Setup" }) {
         // No close button or drag handle: Done, a tap outside and Back all close it.
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1124,7 +1210,7 @@ private fun Toggle(checked: Boolean, enabled: Boolean, seat: Int) {
         if (on > 0f) drawRoundRect(Brush.horizontalGradient(listOf(SEAT_GLOW[seat], SEAT_MEET[seat], SEAT_CORE[seat])),
             cornerRadius = CornerRadius(r), alpha = on)
         if (on < 1f) drawRoundRect(Outline, cornerRadius = CornerRadius(r), alpha = 1f - on,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+            style = Stroke(2.dp.toPx()))
         val thumb = (8.dp + 4.dp * t).toPx()
         val x = r + (size.width - 2 * r) * t
         drawCircle(lerp(Outline, Panel, on), thumb, Offset(x, r))

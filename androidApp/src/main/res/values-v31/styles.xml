@@ -1,0 +1,12 @@
+<resources>
+    <!-- Android 12 and later draw the splash themselves: the bolt on white, at 288dp, which is the
+         size the app draws it in its first frame (MARK_SIZE in EnergyApp.kt). -->
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#ffffff</item>
+        <item name="android:colorAccent">#1b1b1f</item>
+        <item name="android:windowSplashScreenBackground">#ffffff</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/energy_foreground</item>
+    </style>
+</resources>

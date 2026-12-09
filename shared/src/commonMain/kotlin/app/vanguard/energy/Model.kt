@@ -165,6 +165,8 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
     var gestureEpoch by mutableStateOf(0)
         private set
     private var migrationPending = false
+    /** The opening animation plays once per launch, not again each time the screen is rebuilt. */
+    var introShown = false
 
     private fun update(next: Board, undoLabel: String? = null, seat: Int? = null, reset: Boolean = false): Boolean {
         if (next == board) return false

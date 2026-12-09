@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 12 there is no system splash: the window itself shows the bolt, at the size the
+     app draws it in its first frame (MARK_SIZE in EnergyApp.kt), so the opening picks up from it. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><color android:color="#ffffff"/></item>
+    <item android:drawable="@drawable/energy_foreground" android:gravity="center" android:width="288dp" android:height="288dp"/>
+</layer-list>

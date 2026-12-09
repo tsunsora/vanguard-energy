@@ -9,13 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.viewModels
-import androidx.compose.material3.Text
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -34,9 +27,8 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             val session = model.session
-            if (session == null) Box(Modifier.fillMaxSize().background(Color(0xffffffff)), contentAlignment = Alignment.Center) {
-                Text("Vanguard Energy", color = Color(0xff1b1b1f))
-            } else {
+            // While old settings are imported the launch screen simply stays up.
+            if (session == null) LaunchScreen() else {
                 BackHandler {
                     when {
                         session.setupOpen -> session.showSetup(false)

@@ -24,6 +24,8 @@ Each player's count sits above a bar of 10 cells, grouped in fives, so totals re
 
 In **Setup**, choose two or four players. Each seat has a fixed colour (green, violet, red and blue); Setup names seats by position (such as **Top left**) with their colour by name. Each counter stops at 10 by default. Enable a player's **Allow energy above 10** switch to allow up to 9,999. Lower their energy to 10 before switching it off. Changing settings never silently discards energy.
 
+The app opens from its mark: the launch screen shows the green bolt on white, the first frame draws the same bolt in the same place, and it gathers into the centre button while the seats settle in and each seat's light surges up once in its colour. This takes under a second, plays once per launch, and the seats take touches from the first frame.
+
 Preferences save automatically. Counts stay in memory when switching apps, locking the screen, or recreating an Android activity. A fresh launch resets all four counts, including hidden players. Android Back dismisses Setup or the menu, then closes the tracker. Both platforms request portrait orientation and keep the display awake while foregrounded. Setup scrolls while its Done button stays accessible.
 
 No account, ads or tracking, and the game needs no network connection. The app bundles its fonts and icons. On Android, the only network use is the update check below; it sends nothing about you or your games. The React/Vite/Capacitor implementation, browser service worker, and Node dependency tree have been retired; there is no browser target in this version.

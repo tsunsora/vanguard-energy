@@ -43,10 +43,59 @@ class EnergyAppUiTest {
     private fun ComposeUiTest.charge(id: Int) =
         onNodeWithTag("add-$id").performSemanticsAction(SemanticsActions.OnLongClick)
     private fun ComposeUiTest.show(session: TrackerSession, width: Int = 390, height: Int = 844, fontScale: Float = 1f,
-        updates: () -> AppUpdates? = { null }) = setContent {
-        CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
-            Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, updates()) }
+        opened: Boolean = true, updates: () -> AppUpdates? = { null }) {
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
+                Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, updates()) }
+            }
         }
+        // Tests begin once the opening animation has played, unless they are about it.
+        if (opened) waitForIdle()
+    }
+
+    @Test fun opensFromTheLaunchMarkOncePerLaunch() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore()).apply { setCount(4); adjust(0, 6) }
+        mainClock.autoAdvance = false
+        show(session, opened = false)
+        capture("0a-opening-mark")
+        // Touches are live from the first frame.
+        onNodeWithTag("add-1").performTouchInput { click(center) }
+        mainClock.advanceTimeBy(190); capture("0b-opening-gather")
+        mainClock.advanceTimeBy(190); capture("0c-opening-surge")
+        mainClock.advanceTimeBy(260); capture("0d-opening-settle")
+        mainClock.autoAdvance = true
+        waitForIdle()
+        capture("0e-opened")
+        assertEquals("Player 2: 1 energy", energy(1))
+        assertEquals(true, session.introShown)
+    }
+
+    @Test fun holdStillChargesAfterLeavingTheLimit() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        // The seat first appears full, where a hold on the upper half has nothing to charge.
+        val session = TrackerSession(UiStore()).apply { adjust(1, 10) }
+        show(session)
+        repeat(4) { onNodeWithTag("remove-1").performTouchInput { click(center) } }
+        assertEquals("Player 2: 6 energy", energy(1))
+        mainClock.autoAdvance = false
+        onNodeWithTag("add-1").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(700)
+        onNodeWithTag("add-1").performTouchInput { up() }
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 9 energy", energy(1))
+    }
+
+    @Test fun tappingSetupItselfDoesNotCloseIt() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore())
+        show(session)
+        onNodeWithTag("menu").performClick()
+        onNodeWithTag("setup").performClick()
+        onNodeWithText("Setup").performTouchInput { click(center) }
+        waitForIdle()
+        assertEquals(true, session.setupOpen)
+        // Outside the sheet still closes it.
+        onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, 40f)) }
+        waitForIdle()
+        assertEquals(false, session.setupOpen)
     }
 
     /** Frame-by-frame record of a +3 hold, for checking by eye or by script; set ENERGY_FILM=1 to write it. */
