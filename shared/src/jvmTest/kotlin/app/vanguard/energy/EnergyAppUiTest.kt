@@ -67,13 +67,13 @@ class EnergyAppUiTest {
         mainClock.advanceTimeBy(600)
         onNodeWithTag("remove-1").performTouchInput { up() }
         assertEquals("Player 2: 0 energy", energy(1))
-        // Right after a reset, Undo is one tap away beside the hub; it restores and then goes away.
-        mainClock.advanceTimeBy(100)
-        capture("3b-quick-undo")
-        onNodeWithTag("quick-undo").performClick()
-        mainClock.advanceTimeBy(100)
+        // A reset is undone from the menu.
+        mainClock.autoAdvance = true
+        onNodeWithTag("menu").performClick()
+        onNodeWithTag("menu-undo").performClick()
+        onNodeWithTag("menu").performClick()
         assertEquals("Player 2: 5 energy", energy(1))
-        onNodeWithTag("quick-undo").assertDoesNotExist()
+        mainClock.autoAdvance = false
         // Holding the upper half charges +3, with the same timing as a reset.
         onNodeWithTag("add-1").performTouchInput { down(center) }
         mainClock.advanceTimeBy(320)

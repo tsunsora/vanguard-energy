@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The table colour, with the seat light rising from the bottom edge as it does on a player's panel. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <path android:pathData="M0 0 H512 V512 H0 Z" android:fillColor="@color/ic_launcher_background"/>
+    <path android:pathData="M0 0 H512 V512 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="256" android:centerY="580" android:gradientRadius="420">
+                <item android:offset="0" android:color="#80c9f76f"/>
+                <item android:offset="0.5" android:color="#1fc9f76f"/>
+                <item android:offset="1" android:color="#00c9f76f"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

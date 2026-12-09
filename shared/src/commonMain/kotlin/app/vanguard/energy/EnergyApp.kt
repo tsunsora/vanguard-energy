@@ -139,7 +139,6 @@ fun EnergyApp(session: TrackerSession) {
             Hub(session.menuOpen, Modifier.align(Alignment.Center).then(if (session.setupOpen) Modifier.clearAndSetSemantics {} else Modifier)) {
                 session.showMenu(!session.menuOpen)
             }
-            if (!overlay) QuickUndo(session, Modifier.align(Alignment.Center))
             SetupSheet(session, maxHeight, feel)
             session.saveWarning?.let { warning ->
                 Row(Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 420.dp).clip(RoundedCornerShape(14.dp))
@@ -351,21 +350,6 @@ private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit) 
     }
 }
 
-/**
- * Swallows touches in a margin of [inset] around the content, so the energy half underneath never sees
- * a near miss. Touches on the content itself are left alone: consuming them would cancel its own tap.
- */
-private fun Modifier.consumeTouchesOutside(inset: Dp) = pointerInput(inset) {
-    val edge = inset.toPx()
-    awaitPointerEventScope {
-        while (true) awaitPointerEvent().changes.forEach {
-            val p = it.position
-            val inside = p.x in edge..(size.width - edge) && p.y in edge..(size.height - edge)
-            if (!inside) it.consume()
-        }
-    }
-}
-
 @Composable
 private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int, up: Boolean, enabled: Boolean, interactive: Boolean,
     color: Color, epoch: Int, onTap: () -> Unit, onHold: () -> Unit, onHolding: (Boolean) -> Unit, modifier: Modifier) {
@@ -377,15 +361,15 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
     val slop = with(LocalDensity.current) { 14.dp.toPx() }
     val keyGesture = remember { EnergyGesture(0f) }
     val scope = rememberCoroutineScope()
-    val flash = remember { Animatable(0f) }
     var pressedKey by remember { mutableStateOf<Key?>(null) }
     var keyTimer by remember { mutableStateOf<Job?>(null) }
+    val flash = remember { Animatable(0f) }
     var flashAt by remember { mutableStateOf<Offset?>(null) }
     /** [at] is where the finger landed; keyboard and accessibility taps spread from the middle. */
     fun tap(at: Offset? = null) {
         latestTap()
         flashAt = at
-        scope.launch { flash.snapTo(0f); flash.animateTo(1f, tween(520, easing = Ease)) }
+        scope.launch { flash.snapTo(0f); flash.animateTo(1f, tween(1_100, easing = LinearOutSlowInEasing)) }
     }
     fun cancelKeyGesture() {
         keyTimer?.cancel()
@@ -396,8 +380,8 @@ private fun EnergyHalf(description: String, holdDescription: String, holdMs: Int
     }
     DisposableEffect(active, epoch) { onDispose { cancelKeyGesture() } }
     Box(modifier.drawBehind {
-        // Each tap sends a soft pulse of the seat colour out from the finger. It is not clipped to this
-        // half, so it spreads across the zone the way a touch on a surface would.
+        // Each tap sends a soft pulse of the seat colour out from the finger, slow enough to read as a
+        // ripple rather than a flash. It is not clipped to this half, so it spreads across the zone.
         val p = flash.value
         if (p > 0f && p < 1f) {
             val origin = flashAt ?: center
@@ -514,50 +498,6 @@ private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
             }
         }
     }
-    }
-}
-
-/**
- * For a few seconds after a reset or New game, an Undo chip sits beside the hub, so a mistaken hold
- * is one tap from recovery. It names the seat by its shape and colour; any later change dismisses it.
- */
-@Composable
-private fun QuickUndo(session: TrackerSession, modifier: Modifier) {
-    val history = session.history
-    var shown by remember { mutableStateOf<UndoStep?>(null) }
-    var seenSize by remember { mutableIntStateOf(history.size) }
-    LaunchedEffect(history) {
-        val last = history.lastOrNull()
-        val added = history.size > seenSize || (history.size == 50 && last != shown)
-        seenSize = history.size
-        if (last != null && last.reset && added) {
-            shown = last
-            delay(5_000)
-        }
-        shown = null
-    }
-    val step = shown ?: return
-    // It arrives with a small spring; it leaves at once, so a stale chip is never tapped by mistake.
-    val appear = remember(step) { Animatable(0f) }
-    LaunchedEffect(step) { appear.animateTo(1f, spring(dampingRatio = .68f, stiffness = 480f)) }
-    val pill = RoundedCornerShape(50)
-    // Faces the seat that was reset, and sits to that player's right of the hub.
-    val faceAway = step.seat != null && session.board.rotated(step.seat)
-    // It sits in the gap beside the hub at the hub's height, cut out of the zones the same way.
-    Box(modifier.offset(x = if (faceAway) (-76).dp else 76.dp).graphicsLayer { rotationZ = if (faceAway) 180f else 0f }
-        // A dead margin so a hurried miss doesn't change a neighbouring count.
-        .consumeTouchesOutside(8.dp).padding(8.dp)) {
-        Box(Modifier.height(HUB_TOUCH_HEIGHT).testTag("quick-undo")
-            .clickable(role = Role.Button, onClickLabel = "Undo") { session.undo() }
-            .semantics { contentDescription = "Undo ${step.description}" }, contentAlignment = Alignment.Center) {
-            Box(Modifier.height(HUB_HEIGHT).graphicsLayer {
-                    alpha = appear.value.coerceIn(0f, 1f); val k = .8f + .2f * appear.value; scaleX = k; scaleY = k
-                    transformOrigin = TransformOrigin(0f, .5f)
-                }.clip(pill).background(Background).padding(3.dp).clip(pill).background(Ink)
-                .padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                Text("Undo", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Background)
-            }
-        }
     }
 }
 
