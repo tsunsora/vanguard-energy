@@ -241,9 +241,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     val cellsTarget = minOf(player.energy, 10).toFloat()
     val cells = remember { Animatable(cellsTarget) }
     val levelSpring = spring<Float>(dampingRatio = .85f, stiffness = 260f)
-    val cellsMotion = tween<Float>(320, easing = Ease)
-    LaunchedEffect(levelTarget) { level.animateTo(levelTarget, levelSpring) }
-    LaunchedEffect(cellsTarget) { cells.animateTo(cellsTarget, cellsMotion) }
+    val cellsMotion = spring<Float>(dampingRatio = 1f, stiffness = 320f)
+    follow(level, levelTarget, levelSpring)
+    follow(cells, cellsTarget, cellsMotion)
     val latestLevel by rememberUpdatedState(levelTarget)
     val latestCells by rememberUpdatedState(cellsTarget)
     // After a reset hold, how drained the count and the rim still look, easing back to normal.
@@ -369,7 +369,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 // seat glows from its edge instead of showing a band of colour. In motion the fade
                 // tightens, giving the light a near-opaque leading edge and a diffuse tail behind it.
                 val reach = size.height * (.02f + .83f * amount)
-                val fade = size.height * (.34f - .16f * amount) * (1f - .7f * sharp)
+                // Moderate, so the haze opening up again once the light stops doesn't read as a bounce.
+                val fade = size.height * (.34f - .16f * amount) * (1f - .45f * sharp)
                 val top = size.height - reach - fade
                 val depth = minOf(1f, amount * 4f)
                 drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha * (.55f + .45f * depth),
@@ -427,8 +428,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 val noticeTint by animateColorAsState(noticeColor, tween(240), label = "notice colour")
                 Box(Modifier.height(noticeDp * 1.4f).fillMaxWidth().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                     // The notice fades through, rising slightly as it arrives; a running total just updates.
-                    AnimatedContent(notice, transitionSpec = {
-                        val replace = initialState != null && targetState != null
+                    // Totals ("+1", "+2"…, and "+3" while charging) share a key, so they update in place.
+                    AnimatedContent(notice, contentKey = { if (it != null && (it.startsWith("+") || it.startsWith("−"))) "total" else it }, transitionSpec = {
+                        val replace = initialState != null && targetState != null && initialState != targetState
                         val change = if (replace) EnterTransition.None togetherWith ExitTransition.None
                         else (fadeIn(tween(180)) + slideInVertically(tween(260, easing = Ease)) { it / 3 }) togetherWith
                             fadeOut(tween(160))
@@ -456,15 +458,22 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                     },
                     contentAlignment = Alignment.Center) {
                     // The count rolls: up when it rises, down when it falls, so a glance also says which way it went.
-                    AnimatedContent(player.energy, Modifier.wrapContentHeight(unbounded = true).offset(y = numberDp * .015f),
-                        transitionSpec = {
-                            val up = targetState > initialState
-                            val motion = tween<IntOffset>(340, easing = Release)
-                            (slideInVertically(motion) { if (up) it / 3 else -it / 3 } + fadeIn(tween(220))) togetherWith
-                                (slideOutVertically(motion) { if (up) -it / 3 else it / 3 } + fadeOut(tween(140))) using
-                                SizeTransform(clip = false)
-                        }, contentAlignment = Alignment.Center, label = "count") { value ->
-                        BasicText(value.toString(),
+                    // Each change moves it one place along a strip of numbers and a spring follows, so quick
+                    // taps run smoothly through them instead of starting a new roll over an unfinished one.
+                    val strip = remember { CountStrip(player.energy) }
+                    strip.moveTo(player.energy)
+                    val roll = remember { Animatable(0f) }
+                    follow(roll, strip.at.toFloat(), spring(dampingRatio = 1f, stiffness = 420f))
+                    val rollPx = with(LocalDensity.current) { (numberDp * .55f).toPx() }
+                    for ((place, value) in strip.values.entries.sortedBy { it.key }) key(place) {
+                        BasicText(value.toString(), Modifier.wrapContentHeight(unbounded = true).offset(y = numberDp * .015f)
+                            .graphicsLayer {
+                                val away = place - roll.value
+                                translationY = away * rollPx
+                                // Fades faster than it slides, so two numbers passing barely overlap.
+                                val near = (1f - abs(away)).coerceIn(0f, 1f)
+                                alpha = near * near
+                            },
                             style = TextStyle(fontFamily = type.display, fontWeight = FontWeight.Bold, fontSize = numberSize,
                                 letterSpacing = (-0.04).em, textAlign = TextAlign.Center), color = { countColor }, maxLines = 1,
                             autoSize = TextAutoSize.StepBased(minFontSize = 1.sp, maxFontSize = numberSize, stepSize = .5.sp))
@@ -565,6 +574,38 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
  * Holding to reset drains the lit cells from the end, and holding to charge fills [preview] ahead of
  * them, so the bar itself is the progress indicator.
  */
+/**
+ * Keeps [anim] moving toward [target]. A new target picks up from the current speed: restarting the
+ * animation for each change (as a keyed LaunchedEffect would) cancels it first, which zeroes its
+ * velocity, so quick taps would brake and restart the motion each time.
+ */
+@Composable
+private fun follow(anim: Animatable<Float, AnimationVector1D>, target: Float, spec: AnimationSpec<Float>) {
+    val latest by rememberUpdatedState(target)
+    val latestSpec by rememberUpdatedState(spec)
+    LaunchedEffect(anim) {
+        snapshotFlow { latest }.collect { next ->
+            // Started while the previous run is still going, so animateTo reads its live velocity.
+            if (next != anim.targetValue) launch { anim.animateTo(next, latestSpec) }
+        }
+    }
+}
+
+/** The numbers the count has shown, one place apart, so it can run through them like a strip. */
+private class CountStrip(value: Int) {
+    var at = 0
+    var value = value
+    val values = mutableMapOf(0 to value)
+    /** Moves one place for any change, up or down, keeping just the numbers near it. */
+    fun moveTo(next: Int) {
+        if (next == value) return
+        at += if (next > value) 1 else -1
+        value = next
+        values[at] = next
+        values.keys.removeAll { abs(it - at) > 3 }
+    }
+}
+
 private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit, previewAlpha: Float = 1f) {
     val gap = 3.dp.toPx()
     val groupGap = 10.dp.toPx()

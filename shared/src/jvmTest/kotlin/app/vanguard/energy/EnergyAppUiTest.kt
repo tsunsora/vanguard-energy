@@ -64,6 +64,22 @@ class EnergyAppUiTest {
         mainClock.autoAdvance = true
     }
 
+    /** Six quick +1 taps then six quick -1 taps, about seven a second, recorded frame by frame. */
+    @Test fun filmRapidTaps() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        if (System.getenv("ENERGY_FILM") == null) return@runDesktopComposeUiTest
+        val session = TrackerSession(UiStore()).apply { adjust(1, 2) }
+        show(session)
+        mainClock.autoAdvance = false
+        var frame = 0
+        fun film(frames: Int) = repeat(frames) { capture("film-taps/%03d".format(frame++)); mainClock.advanceTimeBy(16) }
+        repeat(6) { onNodeWithTag("add-1").performTouchInput { click(center) }; film(9) }
+        film(20)
+        repeat(6) { onNodeWithTag("remove-1").performTouchInput { click(center) }; film(9) }
+        film(40)
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 2 energy", energy(1))
+    }
+
     @Test fun filmResetHold() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         if (System.getenv("ENERGY_FILM") == null) return@runDesktopComposeUiTest
         val session = TrackerSession(UiStore()).apply { adjust(1, 7) }
