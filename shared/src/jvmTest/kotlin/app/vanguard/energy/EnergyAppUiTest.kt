@@ -49,6 +49,18 @@ class EnergyAppUiTest {
         }
     }
 
+    @Test fun reachingTenRunsLightUpBothSidesOnce() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore()).apply { adjust(0, 9); adjust(1, 9) }
+        show(session)
+        mainClock.autoAdvance = false
+        onNodeWithTag("add-1").performSemanticsAction(SemanticsActions.OnClick)
+        mainClock.advanceTimeBy(250); capture("8a-glow-rising")
+        mainClock.advanceTimeBy(450); capture("8b-glow-meeting")
+        mainClock.advanceTimeBy(3_000); capture("8c-glow-settled")
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 10 energy", energy(1))
+    }
+
     @Test fun downloadedUpdateIsOfferedInTheMenu() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore())
         var installs = 0

@@ -19,7 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.draw.drawWithContent
@@ -273,12 +273,11 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         limitNotice = false
     }
 
-    // At 10, a current of the seat's light runs round the panel's edge.
+    // Reaching 10, the seat's light runs up both sides of the panel and meets at the far edge.
     val charged = player.energy >= 10
-    val edge by animateFloatAsState(if (charged) 1f else 0f, tween(if (charged) 500 else 300, easing = Ease), label = "edge glow")
     // A neutral panel; only the energy inside it carries the seat's colour.
     BoxWithConstraints(modifier.clip(shape).background(Seat)
-        .then(if (edge > 0f) Modifier.edgeGlow(id, edge * (1f - drainOf(holdProgress))) else Modifier)
+        .edgeGlow(id, charged, rotated, drainOf(holdProgress))
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
@@ -408,39 +407,59 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
 private fun drainOf(hold: Float) = ((hold - .15f) / .85f).coerceIn(0f, 1f)
 
 /**
- * A full seat's edge: light runs round the inside of the panel in the seat's colours, sharp at the rim
- * and hazing inwards, as though the charge were circling the card.
+ * A full seat's edge. Once, when the seat reaches 10, the seat's light rises up both sides from the
+ * player's own edge, a bright head leading each, and the two meet across the far edge; the heads fade
+ * and a steady glow stays on the rim, sharp at the edge and hazing inwards. Nothing moves after that.
+ * [dim] is how far a reset hold has drained the seat.
  */
 @Composable
-private fun Modifier.edgeGlow(id: Int, strength: Float): Modifier {
-    val turn by rememberInfiniteTransition(label = "edge").animateFloat(0f, 360f,
-        infiniteRepeatable(tween(3_600, easing = LinearEasing)), label = "edge turn")
+private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: Float): Modifier {
+    val rise = remember { Animatable(if (charged) 1f else 0f) }
+    val settle = remember { Animatable(if (charged) 1f else 0f) }
+    val shown by animateFloatAsState(if (charged) 1f else 0f, tween(if (charged) 120 else 400, easing = Ease), label = "edge glow")
+    // Plays each time the seat newly reaches 10, not when it is already full as the screen appears.
+    var wasCharged by remember { mutableStateOf(charged) }
+    LaunchedEffect(charged) {
+        val replay = charged && !wasCharged
+        wasCharged = charged
+        if (!replay) return@LaunchedEffect
+        rise.snapTo(0f); settle.snapTo(0f)
+        rise.animateTo(1f, tween(850, easing = CubicBezierEasing(.3f, 0f, .2f, 1f)))
+        settle.animateTo(1f, tween(900, easing = Ease))
+    }
     return drawWithContent {
         drawContent()
+        val strength = shown * (1f - dim)
         if (strength <= 0f) return@drawWithContent
         val radius = 36.dp.toPx()
-        val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
         val glow = SEAT_GLOW[id]
-        val hot = lerp(glow, Color.White, .75f)
-        // Two currents chase each other round the rim: a faint lead-in, the seat's light, a white-hot head.
-        fun comet(start: Float) = listOf(start to glow.copy(alpha = 0f), start + .3f to glow.copy(alpha = .5f),
-            start + .44f to glow, start + .49f to hot, start + .5f to glow.copy(alpha = 0f))
-        val sweep = Brush.sweepGradient(colorStops = (comet(0f) + comet(.5f)).toTypedArray(), center = center)
+        val hot = lerp(glow, Color.White, .7f)
+        val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
         fun ring(width: Float): Path {
             val inner = Path().apply { addRoundRect(RoundRect(width, width, size.width - width, size.height - width,
                 CornerRadius((radius - width).coerceAtLeast(0f)))) }
             return Path.combine(PathOperation.Difference, outer, inner)
         }
-        // A steady rim in the seat's light, so the whole edge reads as charged even between currents.
-        clipPath(ring(3.dp.toPx())) { drawRect(glow, alpha = .85f * strength) }
-        // Nested rings, widest and faintest first, build up a soft glow without a blur: brightest at
-        // the rim and fading smoothly inwards.
-        val rings = 10
-        for (i in 0 until rings) {
-            val t = i / (rings - 1f)
-            val w = (34.dp * (1f - t) + 4.dp * t).toPx()
-            val alpha = if (i == rings - 1) 1f else .08f + .06f * t
-            clipPath(ring(w)) { rotate(turn) { drawCircle(sweep, size.maxDimension, center, alpha = alpha * strength) } }
+        // The lit part runs from the player's edge up to the leading line; above it the rim is dark.
+        val h = size.height
+        val lead = h * (1f - rise.value)
+        val head = h * .2f
+        val headAlpha = 1f - settle.value
+        // The light comes from the player's side: for a seat facing the other way, that is the top.
+        scale(1f, if (rotated) -1f else 1f, center) {
+            val rings = 10
+            for (i in 0 until rings) {
+                val t = i / (rings - 1f)
+                val w = (30.dp * (1f - t) + 3.dp * t).toPx()
+                val alpha = (if (i == rings - 1) .95f else .07f + .05f * t) * strength
+                clipPath(ring(w)) {
+                    drawRect(glow, Offset(0f, lead), Size(size.width, h - lead), alpha = alpha)
+                    if (headAlpha > 0f) drawRect(Brush.verticalGradient(
+                        colorStops = arrayOf(0f to hot.copy(alpha = 0f), .25f to hot, 1f to glow.copy(alpha = 0f)),
+                        startY = lead - head * .35f, endY = lead + head),
+                        Offset(0f, lead - head * .35f), Size(size.width, head * 1.35f), alpha = alpha * headAlpha)
+                }
+            }
         }
     }
 }
