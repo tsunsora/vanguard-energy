@@ -49,6 +49,30 @@ class EnergyAppUiTest {
         }
     }
 
+    @Test fun holdsHandOffWithoutJumping() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore()).apply { adjust(1, 5) }
+        show(session)
+        mainClock.autoAdvance = false
+        // +3: the preview gathers, then the real light rises into it.
+        onNodeWithTag("add-1").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(450); capture("16a-charge-holding")
+        mainClock.advanceTimeBy(200)
+        onNodeWithTag("add-1").performTouchInput { up() }
+        mainClock.advanceTimeBy(32); capture("16b-charge-landed")
+        mainClock.advanceTimeBy(220); capture("16c-charge-settling")
+        mainClock.advanceTimeBy(2_000)
+        assertEquals("Player 2: 8 energy", energy(1))
+        // Reset: drained while held, then it carries on down to 0 rather than flashing back.
+        onNodeWithTag("remove-1").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(800); capture("16d-reset-holding")
+        mainClock.advanceTimeBy(250)
+        onNodeWithTag("remove-1").performTouchInput { up() }
+        mainClock.advanceTimeBy(32); capture("16e-reset-landed")
+        mainClock.advanceTimeBy(2_000)
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 0 energy", energy(1))
+    }
+
     @Test fun tapsGatherThenRippleTheWayTheyMove() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore()).apply { adjust(1, 4) }
         show(session)
