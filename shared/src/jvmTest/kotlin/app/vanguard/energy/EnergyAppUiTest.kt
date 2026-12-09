@@ -244,7 +244,7 @@ class EnergyAppUiTest {
         assertEquals(1, installs)
     }
 
-    @Test fun playMenuUndoAndSetup() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+    @Test fun playMenuAndSetup() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore())
         show(session)
         capture("1-fresh")
@@ -266,47 +266,40 @@ class EnergyAppUiTest {
         mainClock.advanceTimeBy(600)
         onNodeWithTag("remove-1").performTouchInput { up() }
         assertEquals("Player 2: 0 energy", energy(1))
-        // A reset is undone from the menu.
-        mainClock.autoAdvance = true
-        onNodeWithTag("menu").performClick()
-        onNodeWithTag("menu-undo").performClick()
-        onNodeWithTag("menu").performClick()
-        assertEquals("Player 2: 5 energy", energy(1))
-        mainClock.autoAdvance = false
+        mainClock.advanceTimeBy(2_000)
         // Holding the upper half charges +3, with the same timing as a reset.
         onNodeWithTag("add-1").performTouchInput { down(center) }
         mainClock.advanceTimeBy(320)
         capture("3c-holding-charge")
         mainClock.advanceTimeBy(400)
         onNodeWithTag("add-1").performTouchInput { up() }
-        assertEquals("Player 2: 8 energy", energy(1))
+        assertEquals("Player 2: 3 energy", energy(1))
         mainClock.autoAdvance = true
-        onNodeWithTag("menu").performClick()
-        onNodeWithTag("menu-undo").performClick()
-        onNodeWithTag("menu").performClick()
-        assertEquals("Player 2: 5 energy", energy(1))
         onNodeWithTag("remove-1").performTouchInput { click() }
 
         onNodeWithTag("menu").performClick()
         capture("4-menu")
-        onNodeWithTag("menu-undo").performClick()
+        onNodeWithTag("menu-undo").assertDoesNotExist()
         // The board is hidden from accessibility while the menu is open, so read the model here.
-        assertEquals(5, session.board.energies[1])
+        assertEquals(listOf(6, 2, 0, 0), session.board.energies)
 
-        // The menu stays open after Undo, so several steps can be undone in a row.
+        // Cancel leaves the counts alone; Reset all clears them and closes the menu.
         onNodeWithTag("menu-new").performClick()
         capture("5-new-game-confirm")
+        onNodeWithText("Cancel").performClick()
+        assertEquals(listOf(6, 2, 0, 0), session.board.energies)
+        onNodeWithTag("menu-new").performClick()
         onNodeWithTag("confirm-new").performClick()
         assertEquals("Player 1: 0 energy", energy(0))
-        onNodeWithTag("menu").performClick()
-        onNodeWithTag("menu-undo").performClick()
-        assertEquals(6, session.board.energies[0])
+        assertEquals("Player 2: 0 energy", energy(1))
+        onNodeWithTag("add-0").performTouchInput { click() }
 
+        onNodeWithTag("menu").performClick()
         onNodeWithTag("setup").performClick()
         capture("6-setup")
         onNodeWithTag("count-4").performClick()
         onNodeWithTag("done").performClick()
-        assertEquals("Player 1: 6 energy", energy(0))
+        assertEquals("Player 1: 1 energy", energy(0))
 
         charge(2); charge(2)
         charge(2); onNodeWithTag("add-2").performTouchInput { click() }

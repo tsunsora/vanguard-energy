@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.serialization.json.*
-import kotlin.math.abs
 import kotlin.math.hypot
 
 const val MAX_ENERGY = 9999
@@ -46,9 +45,6 @@ data class Board(val preferences: Preferences = Preferences(), val energies: Lis
     fun reset(id: Int) = if (id !in 0..3) this else copy(
         energies = energies.mapIndexed { index, energy -> if (index == id) 0 else energy })
     fun resetAll() = copy(energies = List(4) { 0 })
-    /** Restores earlier counts without exceeding limits changed since they were recorded. */
-    fun restore(earlier: List<Int>) = if (earlier.size != 4) this else
-        copy(energies = earlier.mapIndexed { id, energy -> energy.coerceIn(0, player(id).limit) })
     fun setCount(count: Int) = if (count == 2 || count == 4) copy(preferences = preferences.copy(count = count)) else this
     fun setLimit(id: Int, extended: Boolean): Board {
         if (id !in 0..3 || (!extended && energies[id] > 10)) return this
@@ -62,15 +58,6 @@ data class Board(val preferences: Preferences = Preferences(), val energies: Lis
         copy(preferences = preferences.copy(players = preferences.players.mapIndexed { index, player ->
             if (index == id) change(player) else player
         }))
-}
-
-/**
- * One undoable change to the counts. [seat] is null for New game; [label] describes the change
- * without a player name ("Reset 5 → 0"), because the UI shows the seat by its shape and colour.
- */
-data class UndoStep(val label: String, val energies: List<Int>, val seat: Int? = null, val reset: Boolean = false) {
-    /** Spoken form, e.g. "Player 2: Reset 5 to 0". */
-    val description: String get() = (if (seat == null) label else "Player ${seat + 1}: $label").replace(" → ", " to ")
 }
 
 /**
@@ -155,8 +142,6 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
         private set
     var menuOpen by mutableStateOf(false)
         private set
-    var history by mutableStateOf(emptyList<UndoStep>())
-        private set
     /** Per-player count of taps refused at the limit, so the UI can shake and say why. */
     var limitBumps by mutableStateOf(List(4) { 0 })
         private set
@@ -168,10 +153,8 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
     /** The opening animation plays once per launch, not again each time the screen is rebuilt. */
     var introShown = false
 
-    private fun update(next: Board, undoLabel: String? = null, seat: Int? = null, reset: Boolean = false): Boolean {
+    private fun update(next: Board): Boolean {
         if (next == board) return false
-        if (undoLabel != null && next.energies != board.energies)
-            history = (history + UndoStep(undoLabel, board.energies, seat, reset)).takeLast(50)
         val save = next.preferences != board.preferences
         board = next
         if (save) savePreferences()
@@ -179,22 +162,12 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
     }
     /** Returns whether the count changed; a refused increase at the limit is recorded as a bump. */
     fun adjust(id: Int, delta: Int): Boolean {
-        val next = board.adjust(id, delta)
-        val change = if (id in 0..3) next.energies[id] - board.energies[id] else 0
-        val before = if (id in 0..3) board.energies[id] else 0
-        val changed = update(next, "${if (change > 0) "+" else "−"}${abs(change)}: $before → ${before + change}", id)
+        val changed = update(board.adjust(id, delta))
         if (!changed && delta > 0 && id in 0..3) limitBumps = limitBumps.mapIndexed { i, n -> if (i == id) n + 1 else n }
         return changed
     }
-    fun reset(id: Int) = update(board.reset(id), "Reset ${board.energies.getOrElse(id) { 0 }} → 0", id, reset = true)
-    fun newGame() { cancelGestures(); update(board.resetAll(), "New game", reset = true); menuOpen = false }
-    fun undo(): Boolean {
-        val last = history.lastOrNull() ?: return false
-        cancelGestures()
-        history = history.dropLast(1)
-        board = board.restore(last.energies)
-        return true
-    }
+    fun reset(id: Int) = update(board.reset(id))
+    fun newGame() { cancelGestures(); update(board.resetAll()); menuOpen = false }
     fun setCount(count: Int) { cancelGestures(); update(board.setCount(count)) }
     fun setLimit(id: Int, extended: Boolean) = update(board.setLimit(id, extended))
     fun setName(id: Int, name: String) = update(board.setName(id, name))

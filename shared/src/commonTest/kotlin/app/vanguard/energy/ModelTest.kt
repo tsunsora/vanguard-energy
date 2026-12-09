@@ -134,37 +134,19 @@ class ModelTest {
         session.cancelGestures(); session.showSetup(true); session.showSetup(false); session.setCount(4)
         assertEquals(before + 4, session.gestureEpoch)
     }
-    @Test fun undoRestoresCountsInOrder() {
+    @Test fun refusedChangesReportNothingButBumpAtTheLimit() {
         val session = TrackerSession(MemoryStore())
-        session.adjust(0, 3); session.adjust(0, 1); session.reset(0)
-        assertEquals("Reset 4 → 0", session.history.last().label)
-        assertEquals(0, session.history.last().seat)
-        assertEquals("Player 1: Reset 4 to 0", session.history.last().description)
-        assertTrue(session.undo()); assertEquals(4, session.board.energies[0])
-        assertTrue(session.undo()); assertEquals(3, session.board.energies[0])
-        assertTrue(session.undo()); assertEquals(0, session.board.energies[0])
-        assertFalse(session.undo())
-    }
-    @Test fun refusedChangesAreNotUndoStepsButBumpAtTheLimit() {
-        val session = TrackerSession(MemoryStore())
-        session.adjust(1, 10)
+        assertTrue(session.adjust(1, 10))
         assertFalse(session.adjust(1, 1)); assertFalse(session.adjust(0, -1)); assertFalse(session.reset(0))
-        assertEquals(1, session.history.size)
+        assertEquals(listOf(0, 10, 0, 0), session.board.energies)
         assertEquals(listOf(0, 1, 0, 0), session.limitBumps)
     }
-    @Test fun newGameClearsEveryoneAndCanBeUndone() {
+    @Test fun newGameClearsEveryoneAndClosesTheMenu() {
         val session = TrackerSession(MemoryStore())
         session.setCount(4); session.adjust(0, 3); session.adjust(3, 7)
         session.showMenu(true); session.newGame()
         assertEquals(listOf(0, 0, 0, 0), session.board.energies)
         assertFalse(session.menuOpen)
-        session.undo()
-        assertEquals(listOf(3, 0, 0, 7), session.board.energies)
-    }
-    @Test fun undoNeverExceedsALimitLoweredSince() {
-        val board = Board().setLimit(0, true).adjust(0, 15)
-        val lowered = board.adjust(0, -10).setLimit(0, false)
-        assertEquals(10, lowered.restore(board.energies).energies[0])
     }
     @Test fun namesAndColorsPersist() {
         val store = MemoryStore()

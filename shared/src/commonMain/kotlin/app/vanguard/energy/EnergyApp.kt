@@ -374,7 +374,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             deltaText = when {
                 deltaSum > 0 -> "+$deltaSum"
                 deltaSum < 0 -> "−${abs(deltaSum)}"
-                else -> null // A change and its undo cancel out.
+                else -> null // A change and its opposite cancel out.
             }
             deltaShown++
         }
@@ -907,7 +907,7 @@ private fun Hub(open: Boolean, updateReady: Boolean, modifier: Modifier, onClick
     }
 }
 
-/** Shared actions as one short list below the hub. Undo keeps the menu open so several steps can be undone. */
+/** The shared actions, New game and Setup, as one card below the hub. */
 @Composable
 private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
     val open = session.menuOpen
@@ -931,7 +931,7 @@ private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
                     Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("New game?", fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.02).em,
                             modifier = Modifier.semantics { heading() })
-                        Text("Everyone goes back to 0. Undo can bring the counts back.", color = InkSecondary,
+                        Text("Everyone goes back to 0. This can't be undone.", color = InkSecondary,
                             fontSize = 15.sp, lineHeight = 21.sp)
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -941,11 +941,9 @@ private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
                         }
                     }
                 } else {
-                    val last = session.history.lastOrNull()
-                    // Plain words, no icons: three actions need no pictures to be told apart. Undo is the big
-                    // primary button, as it is used most; the other two share a connected button group below.
+                    // Plain words, no icons: two actions need no pictures to be told apart. They share a
+                    // connected button group.
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        UndoButton(last, Modifier.testTag("menu-undo")) { session.undo() }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             PillButton("New game", Tonal, Ink, Modifier.weight(1f).heightIn(min = 60.dp).testTag("menu-new"),
                                 RoundedCornerShape(30.dp, 8.dp, 8.dp, 30.dp)) { confirming = true }
@@ -959,29 +957,6 @@ private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
         }
     }
     }
-    }
-}
-
-/**
- * The menu's main action, as a large dark pill. It names the change it will undo, with the seat named by
- * its colour and written in that colour, so colour is never the only signal.
- */
-@Composable
-private fun UndoButton(last: UndoStep?, modifier: Modifier, onClick: () -> Unit) {
-    val enabled = last != null
-    val press = remember { MutableInteractionSource() }
-    val pressed by press.collectIsPressedAsState()
-    val corner by animateDpAsState(if (pressed) 20.dp else 36.dp, fastSpatial(), label = "undo shape")
-    Column(modifier.fillMaxWidth().heightIn(min = 72.dp).clip(RoundedCornerShape(corner)).background(if (enabled) Ink else Tonal)
-        .clickable(press, LocalIndication.current, enabled = enabled, role = Role.Button, onClick = onClick)
-        .then(if (last != null) Modifier.semantics { contentDescription = "Undo ${last.description}" } else Modifier)
-        .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-        Text("Undo", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = if (enabled) Panel else Muted)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            last?.seat?.let { Text(SEAT_COLOR_NAMES[it], fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SEAT_GLOW[it]) }
-            Text(last?.label ?: "Nothing to undo", fontSize = 14.sp, color = if (enabled) Color(0xffc4c6cc) else Muted)
-        }
     }
 }
 

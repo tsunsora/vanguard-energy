@@ -87,10 +87,7 @@ class TrackerUiTest {
         ui.waitUntil(3_000) { ui.onNodeWithTag("energy-0").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.ContentDescription] == listOf("Player 1: 0 energy") }
         ui.onNodeWithTag("remove-0").performTouchInput { up() }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 0 energy")
-        ui.onNodeWithTag("menu").performClick()
-        ui.onNodeWithTag("menu-undo").performClick()
-        // The menu stays open after Undo; close it to read the board again.
-        ui.onNodeWithTag("menu").performClick()
+        repeat(4) { ui.onNodeWithTag("add-0").performTouchInput { click() } }
         ui.onNodeWithTag("energy-0").assertContentDescriptionEquals("Player 1: 4 energy")
         openSetup()
         if (android.os.Build.VERSION.SDK_INT >= 26) {
