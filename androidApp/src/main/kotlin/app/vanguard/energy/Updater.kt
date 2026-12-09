@@ -19,7 +19,7 @@ import java.security.MessageDigest
 /**
  * Keeps sideloaded installs current from the project's GitHub releases.
  *
- * At most every [CHECK_EVERY_MS] the app asks GitHub for the latest release. A newer one is downloaded
+ * At most every [CHECK_EVERY_MS], or at once from Setup, the app asks GitHub for the latest release. A newer one is downloaded
  * in the background and kept only if its SHA-256 matches the release and it is signed with the same
  * key as the installed app. It is then offered in the menu; installing waits for the player, because
  * it restarts the app and counts are not saved. Nothing about the player or the game is sent.
@@ -31,46 +31,65 @@ class Updater(private val context: Context) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val folder = File(context.cacheDir, "updates")
     private val current: PackageInfo = packageInfo(context.packageManager, context.packageName)
+    /** This install's version, as shown in Setup. */
+    val installedVersion: String get() = current.versionName ?: ""
 
     /** An update downloaded earlier that is still newer than this install, if any. */
     fun pending(): Ready? {
         val version = prefs.getString("version", null) ?: return null
         val file = File(folder, prefs.getString("file", "") ?: "")
-        return if (newer(version, current.versionName) && file.isFile && trusted(file)) Ready(version, file)
+        return if (newer(version, current.versionName) && file.isFile && trustProblem(file) == null) Ready(version, file)
         else { clear(); null }
     }
 
-    /** Checks GitHub if a check is due; returns a verified update, or null when there is none. */
-    suspend fun check(force: Boolean = false): Ready? = withContext(Dispatchers.IO) {
-        pending()?.let { return@withContext it }
+    /** What a check found: an update ready to install, nothing newer, or why it stopped. */
+    sealed interface Outcome {
+        data class Found(val update: Ready) : Outcome
+        data class UpToDate(val latest: String) : Outcome
+        data class Failed(val reason: String) : Outcome
+        /** Checked too recently; only automatic checks are skipped like this. */
+        data object Skipped : Outcome
+    }
+
+    /** Checks GitHub if a check is due, or now when [force]d (the Setup button). */
+    suspend fun check(force: Boolean = false): Outcome = withContext(Dispatchers.IO) {
+        pending()?.let { return@withContext Outcome.Found(it) }
         val now = System.currentTimeMillis()
-        if (!force && now - prefs.getLong("checked", 0) < CHECK_EVERY_MS) return@withContext null
+        if (!force && now - prefs.getLong("checked", 0) < CHECK_EVERY_MS) return@withContext Outcome.Skipped
+        val release = try {
+            Json.parseToJsonElement(get(LATEST).decodeToString()).jsonObject
+        } catch (e: HttpStatus) {
+            return@withContext Outcome.Failed(if (e.code == 403 || e.code == 429) "GitHub is limiting checks. Try again in an hour."
+                else "GitHub answered ${e.code}. Try again later.")
+        } catch (_: Exception) {
+            return@withContext Outcome.Failed("Couldn't reach GitHub. Check the connection.")
+        }
+        prefs.edit().putLong("checked", now).apply()
+        val version = release["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v")
+            ?: return@withContext Outcome.Failed("The latest release has no version.")
+        if (!newer(version, current.versionName)) return@withContext Outcome.UpToDate(version)
+        val assets = release["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+        fun asset(name: String) = assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == name }
+        val apk = asset(APK)?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
+            ?: return@withContext Outcome.Failed("Release $version has no Android app attached.")
         try {
-            val release = Json.parseToJsonElement(get(LATEST).decodeToString()).jsonObject
-            prefs.edit().putLong("checked", now).apply()
-            if (release["draft"]?.jsonPrimitive?.booleanOrNull == true) return@withContext null
-            val version = release["tag_name"]?.jsonPrimitive?.contentOrNull?.removePrefix("v") ?: return@withContext null
-            if (!newer(version, current.versionName)) return@withContext null
-            val assets = release["assets"]?.jsonArray?.map { it.jsonObject } ?: return@withContext null
-            fun asset(name: String) = assets.firstOrNull { it["name"]?.jsonPrimitive?.contentOrNull == name }
-            val apk = asset(APK) ?: return@withContext null
-            val url = apk["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return@withContext null
             // GitHub records each asset's digest; the published .sha256 file is the fallback.
-            val expected = apk["digest"]?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")
+            val expected = asset(APK)?.get("digest")?.jsonPrimitive?.contentOrNull?.removePrefix("sha256:")
                 ?: asset("$APK.sha256")?.get("browser_download_url")?.jsonPrimitive?.contentOrNull
                     ?.let { get(it).decodeToString().trim().substringBefore(' ').trim() }
-                ?: return@withContext null
-            val bytes = get(url, MAX_APK_BYTES)
-            if (!sha256(bytes).equals(expected, ignoreCase = true)) return@withContext null
+                ?: return@withContext Outcome.Failed("Release $version has no checksum, so it wasn't downloaded.")
+            val bytes = get(apk, MAX_APK_BYTES)
+            if (!sha256(bytes).equals(expected, ignoreCase = true))
+                return@withContext Outcome.Failed("The download of $version didn't match its checksum. Try again.")
             folder.deleteRecursively()
             folder.mkdirs()
             val file = File(folder, "energy-tracker-$version.apk")
             file.writeBytes(bytes)
-            if (!trusted(file)) { file.delete(); return@withContext null }
+            trustProblem(file)?.let { file.delete(); return@withContext Outcome.Failed(it) }
             prefs.edit().putString("version", version).putString("file", file.name).apply()
-            Ready(version, file)
+            Outcome.Found(Ready(version, file))
         } catch (_: Exception) {
-            null // Offline, rate-limited or a bad download: try again at the next check.
+            Outcome.Failed("The download of $version stopped. Check the connection and try again.")
         }
     }
 
@@ -106,13 +125,15 @@ class Updater(private val context: Context) {
         folder.deleteRecursively()
     }
 
-    /** Same package, a higher version code, and signed with the installed app's key. */
-    private fun trusted(file: File): Boolean {
+    /** Null when the file is this app, a higher version code, and signed with the installed app's key. */
+    private fun trustProblem(file: File): String? {
         val pm = context.packageManager
-        val archive = archiveInfo(pm, file.path) ?: return false
-        return archive.packageName == context.packageName &&
-            archive.longVersionCodeCompat() > current.longVersionCodeCompat() &&
-            signers(archive) == signers(current) && signers(current).isNotEmpty()
+        val archive = archiveInfo(pm, file.path) ?: return "The download isn't a readable Android app."
+        if (archive.packageName != context.packageName) return "The download is a different app, so it wasn't kept."
+        if (archive.longVersionCodeCompat() <= current.longVersionCodeCompat()) return "The download isn't newer than this version."
+        val mine = signers(current)
+        if (mine.isEmpty() || signers(archive) != mine) return "The download isn't signed like this app, so it wasn't kept."
+        return null
     }
 
     private fun get(url: String, limit: Int = 1_048_576): ByteArray {
@@ -122,7 +143,7 @@ class Updater(private val context: Context) {
         connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
         connection.setRequestProperty("User-Agent", "VanguardEnergy-Android")
         try {
-            if (connection.responseCode != 200) error("HTTP ${connection.responseCode}")
+            if (connection.responseCode != 200) throw HttpStatus(connection.responseCode)
             if (!connection.url.protocol.equals("https", ignoreCase = true)) error("Insecure redirect")
             return connection.inputStream.use { input ->
                 val out = java.io.ByteArrayOutputStream()
@@ -141,7 +162,8 @@ class Updater(private val context: Context) {
     companion object {
         private const val LATEST = "https://api.github.com/repos/tsunsora/vanguard-energy/releases/latest"
         private const val APK = "energy-tracker.apk"
-        private const val CHECK_EVERY_MS = 6 * 60 * 60 * 1000L
+        /** GitHub allows 60 anonymous requests an hour per address; hourly stays well inside that. */
+        private const val CHECK_EVERY_MS = 60 * 60 * 1000L
         private const val MAX_APK_BYTES = 64 * 1024 * 1024
 
         /** Compares dotted versions numerically: 1.10.0 is newer than 1.9.2. */
@@ -183,6 +205,8 @@ class Updater(private val context: Context) {
             if (Build.VERSION.SDK_INT >= 28) longVersionCode else versionCode.toLong()
     }
 }
+
+private class HttpStatus(val code: Int) : Exception("HTTP $code")
 
 /** Receives the installer's progress: shows Android's confirmation, or reports why it stopped. */
 class InstallResult : BroadcastReceiver() {

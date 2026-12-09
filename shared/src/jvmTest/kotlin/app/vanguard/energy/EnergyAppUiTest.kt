@@ -43,9 +43,9 @@ class EnergyAppUiTest {
     private fun ComposeUiTest.charge(id: Int) =
         onNodeWithTag("add-$id").performSemanticsAction(SemanticsActions.OnLongClick)
     private fun ComposeUiTest.show(session: TrackerSession, width: Int = 390, height: Int = 844, fontScale: Float = 1f,
-        update: () -> AppUpdate? = { null }) = setContent {
+        updates: () -> AppUpdates? = { null }) = setContent {
         CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
-            Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, update()) }
+            Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, updates()) }
         }
     }
 
@@ -61,6 +61,35 @@ class EnergyAppUiTest {
         assertEquals("Player 2: 10 energy", energy(1))
     }
 
+    @Test fun setupChecksForUpdatesAndSaysWhatItFound() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore())
+        var state by mutableStateOf(AppUpdates("1.7.3", null, false, null) {})
+        var checks = 0
+        fun publish(status: String?, busy: Boolean, available: AppUpdate? = null) {
+            state = AppUpdates("1.7.3", status, busy, available) { checks++; publish("Checking…", true) }
+        }
+        publish(null, false)
+        show(session) { state }
+        onNodeWithTag("menu").performClick()
+        onNodeWithTag("setup").performClick()
+        onNodeWithText("Check for updates").assertExists()
+        onNodeWithTag("check-updates").performClick()
+        assertEquals(1, checks)
+        onNodeWithTag("check-updates").performClick() // Already checking: ignored.
+        assertEquals(1, checks)
+        publish("Up to date", false)
+        onNodeWithText("Version 1.7.3 is up to date.").assertExists()
+        capture("12b-setup-up-to-date")
+        publish("Couldn't reach GitHub. Check the connection.", false)
+        onNodeWithText("Couldn't reach GitHub. Check the connection.").assertExists()
+        capture("13-setup-update-failed")
+        var installs = 0
+        publish(null, false, AppUpdate("1.8.0", false, null) { installs++ })
+        onNodeWithTag("setup-update").performClick()
+        assertEquals(1, installs)
+        capture("14-setup-update-ready")
+    }
+
     @Test fun downloadedUpdateIsOfferedInTheMenu() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
         val session = TrackerSession(UiStore())
         var installs = 0
@@ -69,7 +98,7 @@ class EnergyAppUiTest {
             installs++
             offered = AppUpdate("1.8.0", installing = true, problem = null) {}
         }
-        show(session) { offered }
+        show(session) { AppUpdates("1.7.3", null, false, offered) {} }
         onNodeWithContentDescription("Open menu, update available").assertExists()
         capture("11-update-dot")
         onNodeWithTag("menu").performClick()
@@ -163,7 +192,7 @@ class EnergyAppUiTest {
             setLimit(2, true); adjust(2, 9999); setLimit(3, true); adjust(3, 159)
             setName(1, "Aichi Sendou the Vanguard")
         }
-        show(session, 320, 640, fontScale = 2f)
+        show(session, 320, 640, fontScale = 2f) { AppUpdates("1.7.3", null, false, null) {} }
         for (id in 0..3) {
             val counter = onNodeWithTag("energy-$id").fetchSemanticsNode().boundsInRoot
             val zone = onNodeWithTag("player-$id").fetchSemanticsNode().boundsInRoot

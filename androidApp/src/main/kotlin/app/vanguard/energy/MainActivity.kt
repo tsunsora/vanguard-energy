@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
                         else -> finish()
                     }
                 }
-                EnergyApp(session, model.update)
+                EnergyApp(session, model.updates)
             }
         }
     }
@@ -71,27 +71,46 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
     private val updater = Updater(application)
     private var ready: Updater.Ready? = null
     private var checking = false
-    /** A verified update offered in the menu, with whether it is installing and why it last failed. */
-    var update by mutableStateOf<AppUpdate?>(null)
+    private var status: String? = null
+    private var available: AppUpdate? = null
+    /** What Setup and the menu show about updates. */
+    var updates by mutableStateOf(AppUpdates(updater.installedVersion, null, false, null) { checkForUpdate(force = true) })
         private set
 
-    /** Called on every return to the app; the updater itself limits how often GitHub is asked. */
-    fun checkForUpdate() {
-        if (checking || update?.installing == true) return
+    /**
+     * Called on every return to the app, where the updater limits how often GitHub is asked, and from
+     * Setup's button with [force], which always asks and reports what it found.
+     */
+    fun checkForUpdate(force: Boolean = false) {
+        if (checking || available?.installing == true) return
         checking = true
+        if (force) status = "Checking…"
+        publish()
         viewModelScope.launch {
-            try { updater.check()?.let { offer(it, installing = false, problem = null) } } finally { checking = false }
+            val outcome = try { updater.check(force) } finally { checking = false }
+            when (outcome) {
+                is Updater.Outcome.Found -> { status = null; offer(outcome.update, installing = false, problem = null) }
+                is Updater.Outcome.UpToDate -> status = if (force) "Up to date" else status
+                is Updater.Outcome.Failed -> if (force) status = outcome.reason
+                Updater.Outcome.Skipped -> Unit
+            }
+            publish()
         }
+    }
+
+    private fun publish() {
+        updates = AppUpdates(updater.installedVersion, status, checking, available) { checkForUpdate(force = true) }
     }
 
     private fun offer(found: Updater.Ready, installing: Boolean, problem: String?) {
         ready = found
-        update = AppUpdate(found.version, installing, problem) {
+        available = AppUpdate(found.version, installing, problem) {
             val current = ready ?: return@AppUpdate
             offer(current, installing = true, problem = null)
             updater.install(current) { failure ->
                 viewModelScope.launch { offer(current, installing = false, problem = failure) }
             }
         }
+        publish()
     }
 }

@@ -132,7 +132,8 @@ private fun seatName(id: Int, count: Int) =
 private class Type(val ui: FontFamily, val display: FontFamily)
 
 @Composable
-fun EnergyApp(session: TrackerSession, update: AppUpdate? = null) {
+fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
+    val update = updates?.available
     val ui = FontFamily(
         Font(Res.font.dm_sans, FontWeight.Normal),
         Font(Res.font.dm_sans, FontWeight.Medium),
@@ -201,7 +202,7 @@ fun EnergyApp(session: TrackerSession, update: AppUpdate? = null) {
                 Hub(session.menuOpen, update != null, Modifier) { session.showMenu(!session.menuOpen) }
             }
           }
-          SetupSheet(session, screenHeight)
+          SetupSheet(session, screenHeight, updates)
           Box(safe) {
             session.saveWarning?.let { warning ->
                 Row(Modifier.align(Alignment.TopCenter).padding(12.dp).widthIn(max = 420.dp).clip(RoundedCornerShape(14.dp))
@@ -749,6 +750,53 @@ private fun UpdateRow(update: AppUpdate) {
     }
 }
 
+/**
+ * A small button beside Setup's title: Check for updates, or Update once a newer version has been
+ * downloaded and verified. Its visible pill is compact; the touch area stays 48dp tall.
+ */
+@Composable
+private fun UpdateButton(updates: AppUpdates) {
+    val update = updates.available
+    val label = when {
+        update?.installing == true -> "Installing…"
+        update != null -> "Update to ${update.version}"
+        updates.busy -> "Checking…"
+        else -> "Check for updates"
+    }
+    val ready = update != null
+    val enabled = !updates.busy && update?.installing != true
+    val press = remember { MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val squeeze by animateFloatAsState(if (pressed) .94f else 1f, fastSpatial(), label = "update press")
+    val fill by animateColorAsState(if (ready) SEAT_CORE[0] else Tonal, fastEffects(), label = "update fill")
+    val text by animateColorAsState(if (ready) Panel else Ink, fastEffects(), label = "update label")
+    Box(Modifier.heightIn(min = 48.dp).testTag(if (ready) "setup-update" else "check-updates")
+        .clickable(press, null, enabled = enabled, role = Role.Button) { if (update != null) update.install() else updates.check() },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.graphicsLayer { scaleX = squeeze; scaleY = squeeze }.heightIn(min = 34.dp)
+            .clip(RoundedCornerShape(if (pressed) 12.dp else 17.dp)).background(fill)
+            .padding(horizontal = 14.dp, vertical = 7.dp), contentAlignment = Alignment.Center) {
+            // With very large text the label wraps onto a second line rather than being cut off.
+            BasicText(label, style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+                color = { text.copy(alpha = if (enabled || ready) 1f else .6f) }, maxLines = 2,
+                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 13.sp, stepSize = .5.sp))
+        }
+    }
+}
+
+/** One line under the title, only when there is something to say about updates. */
+private fun updateNote(updates: AppUpdates): Pair<String, Boolean>? {
+    val update = updates.available
+    return when {
+        update?.problem != null -> update.problem to true
+        update != null && !update.installing -> "The app restarts to update, and counts go back to 0." to false
+        updates.busy || update != null -> null
+        updates.status == "Up to date" -> "Version ${updates.installed} is up to date." to false
+        updates.status != null && updates.status != "Checking…" -> updates.status to true
+        else -> null
+    }
+}
+
 @Composable
 private fun PillButton(label: String, container: Color, content: Color, modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(50), onClick: () -> Unit) {
@@ -765,7 +813,7 @@ private fun PillButton(label: String, container: Color, content: Color, modifier
 }
 
 @Composable
-private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp) {
+private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp, updates: AppUpdates?) {
     val open = session.setupOpen
     AnimatedVisibility(open, Modifier.matchParentSize(), enter = fadeIn(tween(220)), exit = fadeOut(tween(200, 60))) {
     Box(Modifier.fillMaxSize()) {
@@ -779,11 +827,41 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp) {
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
         .semantics { paneTitle = "Setup" }) {
         // No close button or drag handle: Done, a tap outside and Back all close it.
-        Text("Setup", Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 6.dp).semantics { heading() },
-            fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, letterSpacing = (-0.02).em)
+        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 14.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The title never wraps; the button takes what is left and shrinks its label to fit.
+            Text("Setup", Modifier.padding(top = 8.dp, bottom = 6.dp).semantics { heading() },
+                fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink, letterSpacing = (-0.02).em, maxLines = 1, softWrap = false)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { if (updates != null) UpdateButton(updates) }
+        }
+        val note = updates?.let { updateNote(it) }
+        AnimatedVisibility(note != null, enter = fadeIn(tween(180)) + expandVertically(defaultSpatial()),
+            exit = fadeOut(tween(120)) + shrinkVertically(tween(200, easing = Ease))) {
+            // Keeps the last note while it folds away.
+            var shown by remember { mutableStateOf(note) }
+            if (note != null) shown = note
+            shown?.let { (message, problem) ->
+                Text(message, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp).testTag("update-status")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    fontSize = 12.sp, lineHeight = 16.sp, color = if (problem) Danger else Muted)
+            }
+        }
         Box(Modifier.weight(1f, fill = false)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Section("Allow energy above 10", "For decks that can hold extra energy. Counts stop at 9,999.") {
+                // The extra seats unfold below the first two and the sheet grows with them, so Done
+                // glides rather than jumps.
+                Column(Modifier.animateContentSize(defaultSpatial())) {
+                    val count = session.board.preferences.count
+                    repeat(4) { id ->
+                        AnimatedVisibility(id < count, enter = fadeIn(tween(220, 60)) + expandVertically(defaultSpatial()),
+                            exit = fadeOut(tween(120)) + shrinkVertically(tween(220, easing = Ease))) {
+                            PlayerSettings(session, id, segment(id, maxOf(count, id + 1), 20.dp), Modifier.padding(top = if (id == 0) 0.dp else 3.dp))
+                        }
+                    }
+                }
+            }
             Section("Players") {
                 // An Expressive connected button group: the chosen option fills and rounds fully, the
                 // other keeps its inner corners tight against it.
@@ -802,19 +880,6 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp) {
                                 style = TextStyle(fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center),
                                 color = { label }, maxLines = 1,
                                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 15.sp, stepSize = .5.sp))
-                        }
-                    }
-                }
-            }
-            Section("Allow energy above 10", "For decks that can hold extra energy. Counts stop at 9,999.") {
-                // The extra seats unfold below the first two and the sheet grows with them, so Done
-                // glides rather than jumps.
-                Column(Modifier.animateContentSize(defaultSpatial())) {
-                    val count = session.board.preferences.count
-                    repeat(4) { id ->
-                        AnimatedVisibility(id < count, enter = fadeIn(tween(220, 60)) + expandVertically(defaultSpatial()),
-                            exit = fadeOut(tween(120)) + shrinkVertically(tween(220, easing = Ease))) {
-                            PlayerSettings(session, id, segment(id, maxOf(count, id + 1), 20.dp), Modifier.padding(top = if (id == 0) 0.dp else 3.dp))
                         }
                     }
                 }

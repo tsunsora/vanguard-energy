@@ -79,6 +79,13 @@ data class UndoStep(val label: String, val energies: List<Int>, val seat: Int? =
  */
 class AppUpdate(val version: String, val installing: Boolean, val problem: String?, val install: () -> Unit)
 
+/**
+ * The app's update state for Setup: the [installed] version, a short [status] ("Up to date",
+ * "Checking…", or why the last check stopped), whether a check is [busy], any update [available]
+ * to install, and [check] to look now.
+ */
+class AppUpdates(val installed: String, val status: String?, val busy: Boolean, val available: AppUpdate?, val check: () -> Unit)
+
 /** Only preferences are stored; a fresh process/session always starts all counts at zero. */
 interface PreferenceStore {
     fun read(): String?
