@@ -265,12 +265,14 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         afterDrain.snapTo(drained)
         afterDrain.animateTo(0f, tween(300, easing = Ease))
     }
-    // +3 previews the light and cells it will add, from where the count stood when the hold began to
-    // where it will end. When the charge lands, the preview stays where it is and fades while the real
-    // light rises into it, instead of vanishing and starting over.
+    // Holding +3 raises the light itself, from where the count stood when the hold began towards where
+    // it will end, so when the charge lands the light is already there and nothing moves again. Let go
+    // early and it glides back down. The cells it will light show faintly ahead, then fill in.
     var chargeFrom by remember { mutableFloatStateOf(0f) }
     var chargeTo by remember { mutableFloatStateOf(0f) }
     val chargeFade = remember { Animatable(0f) }
+    // How far the faint preview cells reached when the hold ended; they stay there while they fade.
+    var previewHeld by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(charging) {
         if (charging) {
             chargeFrom = minOf(player.energy, 10).toFloat()
@@ -279,6 +281,15 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             chargeHold.snapTo(0f)
             chargeHold.animateTo(1f, tween(CHARGE_HOLD_MS, easing = LinearEasing))
         } else {
+            // Hand the raised light over to the real one, in the same frame, then let it settle on
+            // the actual count: already there after a charge, back down after an early release.
+            val reach = drainOf(chargeHold.value)
+            previewHeld = reach
+            if (reach > 0f) {
+                level.snapTo(level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * reach)
+                chargeHold.snapTo(0f)
+                launch { level.animateTo(latestLevel, levelSpring) }
+            }
             chargeFade.animateTo(0f, tween(380, easing = Ease))
             chargeHold.snapTo(0f)
         }
@@ -339,16 +350,17 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         val drain = drainOf(hold.value)
         // The preview keeps its reach after the hold ends and only fades; the notice shows only while held.
         val chargeReach = drainOf(chargeHold.value)
-        val chargeShown = chargeReach * chargeFade.value
         val charge = if (charging) chargeReach else 0f
         // Cells fill and empty smoothly; the hold drains them directly, without lag.
         val shown = cells.value
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
         // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
         // once it settles: concentrated in motion, diffuse at rest.
-        val motion by animateFloatAsState((abs(level.velocity) * 2.5f).coerceAtMost(1f), tween(220, easing = LinearEasing), label = "crest")
-        val light = level.value.coerceIn(0f, 1f) * (1f - drain)
-        val previewLevel = (chargeFrom + (chargeTo - chargeFrom) * chargeReach) / 10f
+        // Charging counts as moving too, so the crest leads the light up and eases off after it lands.
+        val crest by animateFloatAsState(maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) chargeReach else 0f),
+            tween(220, easing = LinearEasing), label = "crest")
+        val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach
+        val light = raised.coerceIn(0f, 1f) * (1f - drain)
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
@@ -374,9 +386,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         Size(size.width, crest * 1.06f), alpha = alpha * sharp * depth)
                 }
             }
-            // While +3 charges, the light it will add gathers ahead of the count, its edge leading.
-            if (chargeShown > 0f && previewLevel > light) rise(previewLevel, .35f * chargeShown, chargeShown)
-            rise(light, 1f, motion)
+            rise(light, 1f, crest)
         }) {
             Column(Modifier.fillMaxSize()) {
                 EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, SEAT_GLOW[id],
@@ -397,7 +407,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             val full = player.limit == 10 && player.energy == 10
             val notice = when {
                 drain > .1f -> "Reset"
-                charge > .1f -> "+3"
+                // Not just while held: in the frame the charge lands, "+3" carries straight on into the
+                // running total ("+3") with no gap.
+                chargeReach > .1f -> "+3"
                 limitNotice -> "Max ${player.limit}"
                 deltaText != null -> deltaText
                 full -> "Max 10"
@@ -411,9 +423,11 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                     drain > .1f || charge > .1f || limitNotice || (deltaText == null && full) -> deep
                     else -> deep.copy(alpha = .72f)
                 }
+                // Keyed by its words alone: when only the emphasis changes, the colour eases instead.
+                val noticeTint by animateColorAsState(noticeColor, tween(240), label = "notice colour")
                 Box(Modifier.height(noticeDp * 1.4f).fillMaxWidth().clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                     // The notice fades through, rising slightly as it arrives; a running total just updates.
-                    AnimatedContent(notice?.let { it to noticeColor }, transitionSpec = {
+                    AnimatedContent(notice, transitionSpec = {
                         val replace = initialState != null && targetState != null
                         val change = if (replace) EnterTransition.None togetherWith ExitTransition.None
                         else (fadeIn(tween(180)) + slideInVertically(tween(260, easing = Ease)) { it / 3 }) togetherWith
@@ -421,9 +435,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         // Never clipped: a wider notice ("+10" to "Max 10") must not be cut while it settles.
                         change using SizeTransform(clip = false)
                     }, contentAlignment = Alignment.Center, label = "notice") { shownNotice ->
-                        if (shownNotice != null) BasicText(shownNotice.first,
+                        if (shownNotice != null) BasicText(shownNotice,
                             style = TextStyle(fontFamily = type.ui, fontWeight = FontWeight.Bold,
-                                fontSize = noticeDp.sp(), letterSpacing = 0.sp, color = shownNotice.second), maxLines = 1)
+                                fontSize = noticeDp.sp(), letterSpacing = 0.sp), color = { noticeTint }, maxLines = 1)
                     }
                 }
                 Spacer(Modifier.height(numberDp * .06f))
@@ -463,7 +477,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 val cellsHeight = (numberDp * .07f).coerceIn(5.dp, 9.dp)
                 Canvas(Modifier.size(cellsWidth, cellsHeight).clearAndSetSemantics {}) {
                     // While +3 charges, the cells it will light fill in ahead of the count, faintly.
-                    drawCells(shown * (1f - drain), deep, chargeFrom + (chargeTo - chargeFrom) * chargeReach, chargeFade.value)
+                    val previewReach = if (charging) chargeReach else previewHeld
+                    drawCells(shown * (1f - drain), deep, chargeFrom + (chargeTo - chargeFrom) * previewReach, chargeFade.value)
                 }
             }
 

@@ -35,7 +35,7 @@ class EnergyAppUiTest {
         waitForIdle()
         val bitmap = onRoot().captureToImage().asSkiaBitmap()
         val png = Image.makeFromBitmap(bitmap).encodeToData(EncodedImageFormat.PNG)!!.bytes
-        File("build/ui-screenshots").apply { mkdirs() }.resolve("$name.png").writeBytes(png)
+        File("build/ui-screenshots").resolve("$name.png").apply { parentFile.mkdirs() }.writeBytes(png)
     }
     private fun ComposeUiTest.energy(id: Int) =
         onNodeWithTag("energy-$id").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
@@ -47,6 +47,35 @@ class EnergyAppUiTest {
         CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
             Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, updates()) }
         }
+    }
+
+    /** Frame-by-frame record of a +3 hold, for checking by eye or by script; set ENERGY_FILM=1 to write it. */
+    @Test fun filmChargeHold() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        if (System.getenv("ENERGY_FILM") == null) return@runDesktopComposeUiTest
+        val session = TrackerSession(UiStore()).apply { adjust(1, 4) }
+        show(session)
+        mainClock.autoAdvance = false
+        onNodeWithTag("add-1").performTouchInput { down(center) }
+        for (frame in 0 until 90) {
+            if (frame == 62) onNodeWithTag("add-1").performTouchInput { up() }
+            capture("film/%03d".format(frame))
+            mainClock.advanceTimeBy(16)
+        }
+        mainClock.autoAdvance = true
+    }
+
+    @Test fun filmResetHold() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        if (System.getenv("ENERGY_FILM") == null) return@runDesktopComposeUiTest
+        val session = TrackerSession(UiStore()).apply { adjust(1, 7) }
+        show(session)
+        mainClock.autoAdvance = false
+        onNodeWithTag("remove-1").performTouchInput { down(center) }
+        for (frame in 0 until 110) {
+            if (frame == 80) onNodeWithTag("remove-1").performTouchInput { up() }
+            capture("film-reset/%03d".format(frame))
+            mainClock.advanceTimeBy(16)
+        }
+        mainClock.autoAdvance = true
     }
 
     @Test fun holdsHandOffWithoutJumping() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
