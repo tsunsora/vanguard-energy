@@ -32,13 +32,11 @@ No account, ads or tracking, and the game needs no network connection. The app b
 
 ## Android
 
-Requires **Android 7.0 (API 24) or newer**. Version **26.12.1 (44)** retains the application ID `app.vanguard.energy`. Versions are dates, `YY.M.N`: the Nth release of that month, counted from 1, with the month unpadded (`27.1.1` is the first release of January 2027). The version code in brackets goes up by one every release and never resets. Releases up to 1.7.9 used the old numbering, and every `26.x` version compares higher than those. Release builds are signed with a private release key. Release mode disables debugging and enables code/resource shrinking.
+Requires **Android 7.0 (API 24) or newer**. Version **26.12.1 (44)** retains the application ID `app.vanguard.energy`. Versions are dates, `YY.M.N`: the Nth release of that month, counted from 1, with the month unpadded (`27.1.1` is the first release of January 2027). The version code in brackets goes up by one every release and never resets. Releases up to 1.7.9 used the old numbering, and every `26.x` version compares higher than those. Release builds are signed with a private release key (see [Android signing](#android-signing)). Release mode disables debugging and enables code/resource shrinking.
 
 **Updates.** The app checks this repository's latest GitHub release when it opens or returns to the screen, at most once an hour. **Check for updates**, beside Setup's title, checks at once and says what it found under the title (up to date, or why a check stopped). When a newer version exists, a small dot on the menu button marks it, and both the menu and the button beside Setup's title offer **Update to x.y.z**. Choosing it opens the release page in your browser; download `energy-tracker.apk` there and open it to install. The app itself never downloads or installs anything and has no permission to. Installing restarts the app, so counts start again at 0. Versions up to 1.7.9 installed updates themselves instead. iOS builds are not updated this way.
 
 On the first upgrade, a short-lived, invisible WebView imports validated player preferences from the old app's private local storage. It cannot access the network, files, or native bridges. Old game counts and retired fields are discarded. Fresh installs bypass this import entirely. If import fails, the app warns and retries on the next launch. Settings changes during a failed import apply only to the current game, preserving the old preferences for that retry.
-
-Releases up to and including 26.12.1 are signed with an Android debug key, which Play Protect distrusts; later ones move to the release key.
 
 Development APKs from GitHub Actions use the runner's temporary key and may not update an installed release. Keep distribution keystores private and backed up. The signing key is never committed or uploaded to Actions.
 
@@ -53,7 +51,28 @@ Install **JDK 21** and **Android SDK 36**, or use the verified setup helper:
 
 The signed APK and SHA-256 checksum are written to `releases/energy-tracker.apk` and `releases/energy-tracker.apk.sha256`. The scripts use `.tools/jdk` and `.tools/sdk` when available, otherwise `JAVA_HOME` and `ANDROID_HOME`.
 
-Release signing needs **all four** environment variables: `ENERGY_KEYSTORE_PATH`, `ENERGY_KEYSTORE_PASSWORD`, `ENERGY_KEY_ALIAS`, and `ENERGY_KEY_PASSWORD`. The script refuses to build a release without them and never falls back to the Android debug key. Keep the keystore and its password backed up outside the repository: a release signed with any other key cannot update an installed one.
+Release builds need the signing files described under [Android signing](#android-signing); without them the script stops rather than fall back to a debug-signed release.
+
+### Android signing
+
+Releases after 26.12.1 are signed with the release key. Releases up to 26.12.1 used an Android debug key, which Play Protect distrusts, and Android only installs an update signed by the installed app's key or by a key it handed over to. So each published APK carries two signatures, written by `:androidApp:publishableApk`:
+
+| Android version | Sees | Signature |
+| --- | --- | --- |
+| 9 and later | Release key, with a lineage file proving the debug key handed over to it | v3 |
+| 7 and 8 | Debug key | v2 |
+
+The release key, the copy of the old debug key and the lineage file are the ones Lock On uses, kept in `%USERPROFILE%\.lock-on-signing`. **Keep that folder backed up outside this PC**: without the release key, no update will ever install over a release again. Copy its `keystore.properties` to this repository's root, where git ignores it. Instead of the file, the same values can come from `ENERGY_KEYSTORE_PATH`, `ENERGY_KEYSTORE_PASSWORD`, `ENERGY_KEY_ALIAS`, `ENERGY_KEY_PASSWORD`, `ENERGY_PREVIOUS_KEYSTORE_PATH`, `ENERGY_PREVIOUS_KEYSTORE_PASSWORD`, `ENERGY_PREVIOUS_KEY_ALIAS`, `ENERGY_PREVIOUS_KEY_PASSWORD` and `ENERGY_LINEAGE_PATH`.
+
+To check a built APK, ask what each Android version sees. The first should show the debug certificate (`0eb44bbf…`) and the second the release certificate (`2beb9a3a…`):
+
+```bash
+java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" verify --min-sdk-version 24 --max-sdk-version 27 --print-certs releases/energy-tracker.apk
+```
+
+```bash
+java -jar "$ANDROID_HOME/build-tools/36.0.0/lib/apksigner.jar" verify --min-sdk-version 28 --print-certs releases/energy-tracker.apk
+```
 
 For a separate development APK:
 
