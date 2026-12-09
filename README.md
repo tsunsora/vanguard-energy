@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.svg" width="88" alt="Vanguard Energy app icon">
+  <img src="assets/readme-icon.svg" width="88" alt="Vanguard Energy app icon">
 </p>
 
 # Vanguard Energy

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One continuous stroke with rounded ends, drawn as a bolt, in the lime seat colour. -->
+<!-- One continuous stroke with rounded ends, drawn as a bolt, in a deep shade of the lime seat colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
-    <path android:pathData="M300 146 L206 262 L316 250 L212 366" android:strokeColor="#b5ee3f" android:strokeWidth="42" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M300 146 L206 262 L316 250 L212 366" android:strokeColor="#3f8f00" android:strokeWidth="42" android:strokeLineCap="round" android:strokeLineJoin="round"/>
 </vector>
