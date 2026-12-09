@@ -16,8 +16,8 @@ android {
         applicationId = "app.vanguard.energy"
         minSdk = 24
         targetSdk = 36
-        versionCode = 42
-        versionName = "1.7.8"
+        versionCode = 43
+        versionName = "1.7.9"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
