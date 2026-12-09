@@ -18,6 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -101,11 +106,14 @@ private val SEAT_CORE = listOf(Color(0xff0e9f4f), Color(0xff7a3cf0), Color(0xffe
 private val SEAT_MEET = listOf(Color(0xff63d65a), Color(0xffbe64f6), Color(0xffff7b30), Color(0xff2fa6ff))
 private val SEAT_GLOW = listOf(Color(0xffd9f86c), Color(0xffff9fd6), Color(0xffffcf5c), Color(0xff72ecff))
 /** A seat's energy, from its edge (core) to where it fades out (luminous, then clear). */
-private fun energyStops(id: Int, alpha: Float = 1f, fade: Float = .3f) = arrayOf(
-    0f to SEAT_GLOW[id].copy(alpha = 0f),
-    fade to SEAT_GLOW[id].copy(alpha = alpha),
-    (fade + (1f - fade) * .5f) to SEAT_MEET[id].copy(alpha = alpha),
-    1f to SEAT_CORE[id].copy(alpha = alpha))
+private fun energyStops(id: Int, alpha: Float = 1f, fade: Float = .3f, depth: Float = 1f): Array<Pair<Float, Color>> {
+    // The fade eases in (smoothstep) over several stops: a straight alpha ramp shows a faint line
+    // where it starts.
+    val haze = (0..5).map { i -> val t = i / 5f; fade * t to SEAT_GLOW[id].copy(alpha = alpha * t * t * (3f - 2f * t)) }
+    // With little energy the deeper tones give way to the luminous one, so an ember is all haze.
+    return (haze + listOf((fade + (1f - fade) * .5f) to lerp(SEAT_GLOW[id], SEAT_MEET[id], depth).copy(alpha = alpha),
+        1f to lerp(SEAT_GLOW[id], SEAT_CORE[id], depth).copy(alpha = alpha))).toTypedArray()
+}
 
 /** Material 3 Expressive motion: springs, a bouncy fast one for small parts and a calmer one for panels. */
 private fun <T> fastSpatial() = spring<T>(dampingRatio = .6f, stiffness = 800f)
@@ -117,14 +125,14 @@ private fun segment(index: Int, count: Int, outer: Dp = 24.dp, inner: Dp = 6.dp)
     bottomStart = if (index == count - 1) outer else inner, bottomEnd = if (index == count - 1) outer else inner)
 /** Seats are named by where they sit, as seen with the phone upright (the way Setup reads). */
 private fun seatName(id: Int, count: Int) =
-    if (count == 2) (if (id == 0) "Top seat" else "Bottom seat")
+    if (count <= 2) (if (id == 0) "Top seat" else "Bottom seat")
     else listOf("Top left", "Top right", "Bottom left", "Bottom right")[id]
 
 /** DM Sans is variable: the UI uses its text cut, the counts its heavy display cut (optical size 40). */
 private class Type(val ui: FontFamily, val display: FontFamily)
 
 @Composable
-fun EnergyApp(session: TrackerSession) {
+fun EnergyApp(session: TrackerSession, update: AppUpdate? = null) {
     val ui = FontFamily(
         Font(Res.font.dm_sans, FontWeight.Normal),
         Font(Res.font.dm_sans, FontWeight.Medium),
@@ -157,11 +165,17 @@ fun EnergyApp(session: TrackerSession) {
           val screenHeight = maxHeight
           Box(safe) {
             val hidden = if (overlay) Modifier.clearAndSetSemantics {} else Modifier
-            Column(Modifier.fillMaxSize().then(hidden), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Switching between two and four players fades through: the old table recedes, then the new
+            // one settles in from slightly smaller, rather than seats jumping to new places.
+            AnimatedContent(board.preferences.count, Modifier.fillMaxSize().then(hidden), transitionSpec = {
+                (fadeIn(tween(260, delayMillis = 110, easing = Ease)) + scaleIn(tween(320, delayMillis = 110, easing = Ease), .94f)) togetherWith
+                    fadeOut(tween(110))
+            }, label = "table") { count ->
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(2) { row ->
                     Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        repeat(board.preferences.count / 2) { column ->
-                            val id = row * (board.preferences.count / 2) + column
+                        repeat(count / 2) { column ->
+                            val id = row * (count / 2) + column
                             key(id) {
                                 PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, type,
                                     Modifier.weight(1f).fillMaxHeight())
@@ -169,6 +183,7 @@ fun EnergyApp(session: TrackerSession) {
                         }
                     }
                 }
+            }
             }
           }
           // While closing, the scrim stops taking touches so the table is live again at once.
@@ -179,11 +194,11 @@ fun EnergyApp(session: TrackerSession) {
               } else Modifier))
           }
           Box(safe) {
-            Menu(session)
+            Menu(session, update)
             // The hub sits above the scrim to close the menu, but steps aside while Setup is open, which
             // has its own ways out: Done, a tap outside, and Back.
             AnimatedVisibility(!session.setupOpen, Modifier.align(Alignment.Center), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
-                Hub(session.menuOpen, Modifier) { session.showMenu(!session.menuOpen) }
+                Hub(session.menuOpen, update != null, Modifier) { session.showMenu(!session.menuOpen) }
             }
           }
           SetupSheet(session, screenHeight)
@@ -258,8 +273,12 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         limitNotice = false
     }
 
+    // At 10, a current of the seat's light runs round the panel's edge.
+    val charged = player.energy >= 10
+    val edge by animateFloatAsState(if (charged) 1f else 0f, tween(if (charged) 500 else 300, easing = Ease), label = "edge glow")
     // A neutral panel; only the energy inside it carries the seat's colour.
     BoxWithConstraints(modifier.clip(shape).background(Seat)
+        .then(if (edge > 0f) Modifier.edgeGlow(id, edge * (1f - drainOf(holdProgress))) else Modifier)
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
@@ -278,11 +297,14 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
             fun rise(amount: Float, alpha: Float) {
-                val reach = size.height * (.05f + .8f * amount)
-                val fade = size.height * .16f
+                // Low down the light is mostly haze: a long, soft fade and a fainter core, so an empty
+                // seat glows from its edge instead of showing a band of colour.
+                val reach = size.height * (.02f + .83f * amount)
+                val fade = size.height * (.34f - .16f * amount)
                 val top = size.height - reach - fade
-                drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha, fade / (reach + fade)),
-                    startY = top, endY = size.height), Offset(0f, top.coerceAtLeast(0f)),
+                val depth = minOf(1f, amount * 4f)
+                drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha * (.55f + .45f * depth),
+                    fade / (reach + fade), depth), startY = top, endY = size.height), Offset(0f, top.coerceAtLeast(0f)),
                     Size(size.width, size.height - top.coerceAtLeast(0f)))
             }
             // While +3 charges, the light it will add gathers ahead of the count, faintly.
@@ -378,6 +400,47 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 }
             }
 
+        }
+    }
+}
+
+/** How far a reset hold has drained, ignoring the first moments of a plain tap. */
+private fun drainOf(hold: Float) = ((hold - .15f) / .85f).coerceIn(0f, 1f)
+
+/**
+ * A full seat's edge: light runs round the inside of the panel in the seat's colours, sharp at the rim
+ * and hazing inwards, as though the charge were circling the card.
+ */
+@Composable
+private fun Modifier.edgeGlow(id: Int, strength: Float): Modifier {
+    val turn by rememberInfiniteTransition(label = "edge").animateFloat(0f, 360f,
+        infiniteRepeatable(tween(3_600, easing = LinearEasing)), label = "edge turn")
+    return drawWithContent {
+        drawContent()
+        if (strength <= 0f) return@drawWithContent
+        val radius = 36.dp.toPx()
+        val outer = Path().apply { addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius))) }
+        val glow = SEAT_GLOW[id]
+        val hot = lerp(glow, Color.White, .75f)
+        // Two currents chase each other round the rim: a faint lead-in, the seat's light, a white-hot head.
+        fun comet(start: Float) = listOf(start to glow.copy(alpha = 0f), start + .3f to glow.copy(alpha = .5f),
+            start + .44f to glow, start + .49f to hot, start + .5f to glow.copy(alpha = 0f))
+        val sweep = Brush.sweepGradient(colorStops = (comet(0f) + comet(.5f)).toTypedArray(), center = center)
+        fun ring(width: Float): Path {
+            val inner = Path().apply { addRoundRect(RoundRect(width, width, size.width - width, size.height - width,
+                CornerRadius((radius - width).coerceAtLeast(0f)))) }
+            return Path.combine(PathOperation.Difference, outer, inner)
+        }
+        // A steady rim in the seat's light, so the whole edge reads as charged even between currents.
+        clipPath(ring(3.dp.toPx())) { drawRect(glow, alpha = .85f * strength) }
+        // Nested rings, widest and faintest first, build up a soft glow without a blur: brightest at
+        // the rim and fading smoothly inwards.
+        val rings = 10
+        for (i in 0 until rings) {
+            val t = i / (rings - 1f)
+            val w = (34.dp * (1f - t) + 4.dp * t).toPx()
+            val alpha = if (i == rings - 1) 1f else .08f + .06f * t
+            clipPath(ring(w)) { rotate(turn) { drawCircle(sweep, size.maxDimension, center, alpha = alpha * strength) } }
         }
     }
 }
@@ -528,7 +591,7 @@ private val HUB_HEIGHT = 40.dp
 private val HUB_TOUCH_HEIGHT = 48.dp
 
 @Composable
-private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Hub(open: Boolean, updateReady: Boolean, modifier: Modifier, onClick: () -> Unit) {
     // A dark pill floating over the gap between the seats, like a mini player. Pressed, it squeezes and
     // its corners tighten (the Expressive shape morph); open, it settles into a rounded square around the
     // close mark. The touch area extends above and below the pill.
@@ -539,7 +602,8 @@ private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val corner by animateIntAsState(if (pressed || open) 32 else 50, fastSpatial(), label = "hub shape")
     Box(modifier.size(HUB_WIDTH, HUB_TOUCH_HEIGHT).testTag("menu")
         .clickable(press, null, role = Role.Button, onClickLabel = if (open) "Close menu" else "Open menu", onClick = onClick)
-        .semantics { contentDescription = if (open) "Close menu" else "Open menu" }, contentAlignment = Alignment.Center) {
+        .semantics { contentDescription = if (open) "Close menu" else if (updateReady) "Open menu, update available" else "Open menu" },
+        contentAlignment = Alignment.Center) {
     val lift by animateFloatAsState(if (pressed) 1f else 0f, tween(120), label = "hub lift")
     val width by animateDpAsState(if (open) HUB_HEIGHT + 12.dp else HUB_WIDTH, fastSpatial(), label = "hub width")
     Box(Modifier.size(width, HUB_HEIGHT).graphicsLayer { scaleX = squeeze; scaleY = squeeze }
@@ -559,12 +623,17 @@ private fun Hub(open: Boolean, modifier: Modifier, onClick: () -> Unit) {
             }
         }
     }
+    // A small spark on the pill's corner says an update is waiting in the menu.
+    val dot by animateFloatAsState(if (updateReady && !open) 1f else 0f, fastSpatial(), label = "update dot")
+    if (dot > 0f) Box(Modifier.align(Alignment.Center).offset(x = HUB_WIDTH / 2 - 6.dp, y = -HUB_HEIGHT / 2 + 4.dp)
+        .size(12.dp).graphicsLayer { scaleX = dot; scaleY = dot }.clip(RoundedCornerShape(50)).background(Panel).padding(2.dp)
+        .clip(RoundedCornerShape(50)).background(SEAT_CORE[0]))
     }
 }
 
 /** Shared actions as one short list below the hub. Undo keeps the menu open so several steps can be undone. */
 @Composable
-private fun BoxScope.Menu(session: TrackerSession) {
+private fun BoxScope.Menu(session: TrackerSession, update: AppUpdate?) {
     val open = session.menuOpen
     AnimatedVisibility(open, Modifier.matchParentSize(), enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
     Box(Modifier.fillMaxSize()) {
@@ -607,6 +676,7 @@ private fun BoxScope.Menu(session: TrackerSession) {
                             PillButton("Setup", Tonal, Ink, Modifier.weight(1f).heightIn(min = 60.dp).testTag("setup"),
                                 RoundedCornerShape(8.dp, 30.dp, 30.dp, 8.dp)) { session.showSetup(true) }
                         }
+                        if (update != null) UpdateRow(update)
                     }
                 }
             }
@@ -635,6 +705,27 @@ private fun UndoButton(last: UndoStep?, modifier: Modifier, onClick: () -> Unit)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             last?.seat?.let { Text(SEAT_COLOR_NAMES[it], fontSize = 14.sp, fontWeight = FontWeight.Bold, color = SEAT_GLOW[it]) }
             Text(last?.label ?: "Nothing to undo", fontSize = 14.sp, color = if (enabled) Color(0xffc4c6cc) else Muted)
+        }
+    }
+}
+
+/**
+ * Offers a downloaded update. Installing restarts the app, so it says that counts start again at 0;
+ * Android then asks to confirm.
+ */
+@Composable
+private fun UpdateRow(update: AppUpdate) {
+    val enabled = !update.installing
+    Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).clip(RoundedCornerShape(30.dp)).background(Raised).testTag("menu-update")
+        .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Install update") { update.install() }
+        .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(SEAT_CORE[0]))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(if (update.installing) "Installing ${update.version}…" else "Update to ${update.version}",
+                fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(update.problem ?: "The app restarts and counts go back to 0.", fontSize = 12.sp, lineHeight = 16.sp,
+                color = if (update.problem != null) Danger else Muted)
         }
     }
 }
@@ -697,9 +788,16 @@ private fun BoxScope.SetupSheet(session: TrackerSession, availableHeight: Dp) {
                 }
             }
             Section("Allow energy above 10", "For decks that can hold extra energy. Counts stop at 9,999.") {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                // The extra seats unfold below the first two and the sheet grows with them, so Done
+                // glides rather than jumps.
+                Column(Modifier.animateContentSize(defaultSpatial())) {
                     val count = session.board.preferences.count
-                    repeat(count) { id -> PlayerSettings(session, id, segment(id, count, 20.dp)) }
+                    repeat(4) { id ->
+                        AnimatedVisibility(id < count, enter = fadeIn(tween(220, 60)) + expandVertically(defaultSpatial()),
+                            exit = fadeOut(tween(120)) + shrinkVertically(tween(220, easing = Ease))) {
+                            PlayerSettings(session, id, segment(id, maxOf(count, id + 1), 20.dp), Modifier.padding(top = if (id == 0) 0.dp else 3.dp))
+                        }
+                    }
                 }
             }
         }
@@ -730,11 +828,11 @@ private fun Section(title: String, footnote: String? = null, content: @Composabl
  * in that energy when on: colour appears only where energy is.
  */
 @Composable
-private fun PlayerSettings(session: TrackerSession, id: Int, shape: Shape) {
+private fun PlayerSettings(session: TrackerSession, id: Int, shape: Shape, modifier: Modifier = Modifier) {
     val player = session.board.player(id)
-    val seat = seatName(id, session.board.preferences.count)
+    val seat = seatName(id, maxOf(session.board.preferences.count, id + 1))
     val enabled = player.energy <= 10
-    Row(Modifier.fillMaxWidth().clip(shape).background(Raised).testTag("limit-$id")
+    Row(modifier.fillMaxWidth().clip(shape).background(Raised).testTag("limit-$id")
         .toggleable(player.preference.allowAbove10, enabled = enabled, role = Role.Switch) { session.setLimit(id, it) }
         .semantics { contentDescription = "Allow energy above 10 for $seat" }
         .heightIn(min = 56.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),

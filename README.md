@@ -26,11 +26,13 @@ In **Setup**, choose two or four players. Each seat has a fixed colour (green, v
 
 Preferences save automatically. Counts stay in memory when switching apps, locking the screen, or recreating an Android activity. A fresh launch resets all four counts, including hidden players. Android Back dismisses Setup or the menu, then closes the tracker. Both platforms request portrait orientation and keep the display awake while foregrounded. Setup scrolls while its Done button stays accessible.
 
-No account, ads, tracking, or network connection is required. The app bundles its fonts and icons. Android has no Internet permission. The React/Vite/Capacitor implementation, browser service worker, and Node dependency tree have been retired; there is no browser target in this version.
+No account, ads or tracking, and the game needs no network connection. The app bundles its fonts and icons. On Android, the only network use is the update check below; it sends nothing about you or your games. The React/Vite/Capacitor implementation, browser service worker, and Node dependency tree have been retired; there is no browser target in this version.
 
 ## Android
 
 Requires **Android 7.0 (API 24) or newer**. Version **1.7.0 (34)** retains the application ID `app.vanguard.energy`. Local release builds use the original private signing key, allowing an in-place update from earlier sideload releases. Release mode disables debugging and enables code/resource shrinking.
+
+**Updates.** From 1.7.1, the app checks this repository's latest GitHub release when it opens or returns to the screen, at most every six hours. A newer APK downloads in the background and is kept only if its SHA-256 matches the release and it is signed with the same key as the installed app. A small dot on the menu button then marks the update, and the menu offers **Update to x.y.z**. Nothing installs by itself, because installing restarts the app and counts start again at 0. Android asks to confirm, and the first time it asks you to allow installs from Vanguard Energy. Releases must keep attaching `energy-tracker.apk` (and its `.sha256`) for this to find them. iOS builds are not updated this way.
 
 On the first upgrade, a short-lived, invisible WebView imports validated player preferences from the old app's private local storage. It cannot access the network, files, or native bridges. Old game counts and retired fields are discarded. Fresh installs bypass this import entirely. If import fails, the app warns and retries on the next launch. Settings changes during a failed import apply only to the current game, preserving the old preferences for that retry.
 

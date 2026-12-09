@@ -20,6 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: EnergyViewModel by viewModels()
@@ -42,10 +44,11 @@ class MainActivity : ComponentActivity() {
                         else -> finish()
                     }
                 }
-                EnergyApp(session)
+                EnergyApp(session, model.update)
             }
         }
     }
+    override fun onResume() { super.onResume(); model.checkForUpdate() }
     override fun onPause() { model.session?.cancelGestures(); super.onPause() }
 }
 
@@ -64,4 +67,31 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     override fun onCleared() { cancelMigration?.invoke(); super.onCleared() }
+
+    private val updater = Updater(application)
+    private var ready: Updater.Ready? = null
+    private var checking = false
+    /** A verified update offered in the menu, with whether it is installing and why it last failed. */
+    var update by mutableStateOf<AppUpdate?>(null)
+        private set
+
+    /** Called on every return to the app; the updater itself limits how often GitHub is asked. */
+    fun checkForUpdate() {
+        if (checking || update?.installing == true) return
+        checking = true
+        viewModelScope.launch {
+            try { updater.check()?.let { offer(it, installing = false, problem = null) } } finally { checking = false }
+        }
+    }
+
+    private fun offer(found: Updater.Ready, installing: Boolean, problem: String?) {
+        ready = found
+        update = AppUpdate(found.version, installing, problem) {
+            val current = ready ?: return@AppUpdate
+            offer(current, installing = true, problem = null)
+            updater.install(current) { failure ->
+                viewModelScope.launch { offer(current, installing = false, problem = failure) }
+            }
+        }
+    }
 }

@@ -73,6 +73,12 @@ data class UndoStep(val label: String, val energies: List<Int>, val seat: Int? =
     val description: String get() = (if (seat == null) label else "Player ${seat + 1}: $label").replace(" → ", " to ")
 }
 
+/**
+ * A newer version of the app, downloaded and verified, that the player can install from the menu.
+ * [problem] says why the last attempt did not finish; [install] starts it.
+ */
+class AppUpdate(val version: String, val installing: Boolean, val problem: String?, val install: () -> Unit)
+
 /** Only preferences are stored; a fresh process/session always starts all counts at zero. */
 interface PreferenceStore {
     fun read(): String?

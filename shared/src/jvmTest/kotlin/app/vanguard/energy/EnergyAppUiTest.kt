@@ -3,6 +3,9 @@ package app.vanguard.energy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -39,10 +42,33 @@ class EnergyAppUiTest {
     /** +3 is a long press on the upper half; the accessibility action takes the same path as a hold. */
     private fun ComposeUiTest.charge(id: Int) =
         onNodeWithTag("add-$id").performSemanticsAction(SemanticsActions.OnLongClick)
-    private fun ComposeUiTest.show(session: TrackerSession, width: Int = 390, height: Int = 844, fontScale: Float = 1f) = setContent {
+    private fun ComposeUiTest.show(session: TrackerSession, width: Int = 390, height: Int = 844, fontScale: Float = 1f,
+        update: () -> AppUpdate? = { null }) = setContent {
         CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
-            Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session) }
+            Box(Modifier.size(width.dp, height.dp)) { EnergyApp(session, update()) }
         }
+    }
+
+    @Test fun downloadedUpdateIsOfferedInTheMenu() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore())
+        var installs = 0
+        var offered by mutableStateOf<AppUpdate?>(null)
+        offered = AppUpdate("1.8.0", installing = false, problem = null) {
+            installs++
+            offered = AppUpdate("1.8.0", installing = true, problem = null) {}
+        }
+        show(session) { offered }
+        onNodeWithContentDescription("Open menu, update available").assertExists()
+        capture("11-update-dot")
+        onNodeWithTag("menu").performClick()
+        onNodeWithText("Update to 1.8.0").assertExists()
+        capture("12-update-menu")
+        onNodeWithTag("menu-update").performClick()
+        assertEquals(1, installs)
+        onNodeWithText("Installing 1.8.0…").assertExists()
+        // While installing, a second tap does nothing.
+        onNodeWithTag("menu-update").performClick()
+        assertEquals(1, installs)
     }
 
     @Test fun playMenuUndoAndSetup() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
