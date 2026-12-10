@@ -14,7 +14,7 @@ An offline energy tracker for **two or four Cardfight!! Vanguard players**, rewr
 | --- | --- |
 | Upper half of a player's area | Add 1 energy |
 | Lower half | Remove 1 energy |
-| Hold the upper half for 0.6 seconds | Charge 3 energy, up to that player's limit; the next cells light faintly while holding, slide away to cancel |
+| Hold the upper half for 0.5 seconds | Charge 3 energy, up to that player's limit; the next cells light faintly while holding, slide away to cancel |
 | Hold the lower half for 1 second | Reset that player to zero; the lit cells drain while holding, slide away to cancel |
 | Center button | Open the menu: **New game** and **Setup** |
 

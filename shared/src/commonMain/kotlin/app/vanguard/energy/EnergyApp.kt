@@ -66,6 +66,7 @@ import org.jetbrains.compose.resources.Font
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -101,7 +102,11 @@ private val Release = CubicBezierEasing(.35f, 0f, .1f, 1f)
 /** Arrives a little past its size and settles back, for the hub popping in as the app opens. */
 private val Pop = CubicBezierEasing(.34f, 1.56f, .64f, 1f)
 /** Holding to charge +3 is quick; holding to reset to 0 takes longer, as it throws more away. */
-private const val CHARGE_HOLD_MS = 600
+private const val CHARGE_HOLD_MS = 500
+/** A press this short is a tap, so a hold shows nothing of itself until it has lasted longer. */
+private const val HOLD_QUIET_MS = 180f
+/** How long a hold's effect takes to ease away once it is let go. */
+private const val HOLD_RELEASE_MS = 200
 private const val RESET_HOLD_MS = 1_000
 /**
  * Each seat's energy is a hand-picked, hue-shifted ramp rather than one colour mixed lighter: a core at
@@ -308,103 +313,67 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     val cellsMotion = spring<Float>(dampingRatio = 1f, stiffness = 320f)
     follow(level, levelTarget, levelSpring)
     follow(cells, cellsTarget, cellsMotion)
-    val latestLevel by rememberUpdatedState(levelTarget)
     val latestCells by rememberUpdatedState(cellsTarget)
-    // After a reset hold, how drained the count and the rim still look, easing back to normal.
-    val afterDrain = remember { Animatable(0f) }
+    // The light and the cells are never moved by hand when a hold ends. A hold only scales what is
+    // drawn (see the draw code), the count's own animation runs underneath, and the hold's share eases
+    // away once that has arrived, or at once if the hold was let go early. Nothing snaps.
     LaunchedEffect(holding) {
         if (holding) {
             hold.snapTo(0f)
             hold.animateTo(1f, tween(RESET_HOLD_MS, easing = LinearEasing))
             return@LaunchedEffect
         }
-        // Released, or the reset went through. Whatever the hold drained stays drained, and the light
-        // and cells move on from there: down to 0 after a reset, back up if the hold was let go early.
-        // Nothing snaps back to full first.
-        val drained = drainOf(hold.value)
-        hold.snapTo(0f)
-        if (drained <= 0f) return@LaunchedEffect
-        launch { level.snapTo(level.value * (1f - drained)); level.animateTo(latestLevel, levelSpring) }
-        launch { cells.snapTo(cells.value * (1f - drained)); cells.animateTo(latestCells, cellsMotion) }
-        afterDrain.snapTo(drained)
-        afterDrain.animateTo(0f, tween(300, easing = Ease))
+        if (resetReach(hold.value) <= 0f) { hold.snapTo(0f); return@LaunchedEffect }
+        // After a reset, stay drained until the light and cells are really at 0, so they never show again.
+        // If the count moves on meanwhile, the wait ends and the hold just eases away.
+        snapshotFlow { latestCells != 0f || (cells.value <= .02f && level.value <= .002f) }.first { it }
+        hold.animateTo(0f, tween(HOLD_RELEASE_MS, easing = Ease))
     }
-    // Holding +3 raises the light itself, from where the count stood when the hold began towards where
-    // it will end, so when the charge lands the light is already there and nothing moves again. Let go
-    // early and it glides back down. The cells it will light show faintly ahead, then fill in.
-    var chargeFrom by remember { mutableFloatStateOf(0f) }
+    // Holding +3 raises the light and fills the cells from where the count stands towards where it
+    // will end, so when the charge lands both are already there. Let go early and they glide back.
     var chargeTo by remember { mutableFloatStateOf(0f) }
-    val chargeFade = remember { Animatable(0f) }
-    // How far the faint preview cells reached when the hold ended; they stay there while they fade.
-    var previewHeld by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(charging) {
         if (charging) {
-            chargeFrom = minOf(player.energy, 10).toFloat()
             chargeTo = minOf(player.energy + 3, player.limit, 10).toFloat()
-            chargeFade.snapTo(1f)
             chargeHold.snapTo(0f)
             chargeHold.animateTo(1f, tween(CHARGE_HOLD_MS, easing = LinearEasing))
-        } else {
-            // Hand the raised light over to the real one, in the same frame, then let it settle on
-            // the actual count: already there after a charge, back down after an early release.
-            val reach = drainOf(chargeHold.value)
-            previewHeld = reach
-            if (reach > 0f) {
-                level.snapTo(level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * reach)
-                chargeHold.snapTo(0f)
-                launch { level.animateTo(latestLevel, levelSpring) }
-            }
-            chargeFade.animateTo(0f, tween(380, easing = Ease))
-            chargeHold.snapTo(0f)
+            return@LaunchedEffect
         }
+        if (chargeReach(chargeHold.value) <= 0f) { chargeHold.snapTo(0f); return@LaunchedEffect }
+        // After a charge, keep them raised until the real light and cells have come up underneath.
+        snapshotFlow { latestCells < chargeTo || (cells.value >= chargeTo - .02f && level.value >= chargeTo / 10f - .002f) }.first { it }
+        chargeHold.animateTo(0f, tween(HOLD_RELEASE_MS, easing = Ease))
     }
 
-    // A running total of recent changes ("+5"), or why a tap did nothing ("Max 10").
-    var previous by remember { mutableIntStateOf(player.energy) }
-    var deltaSum by remember { mutableIntStateOf(0) }
-    var deltaText by remember { mutableStateOf<String?>(null) }
-    var deltaShown by remember { mutableIntStateOf(0) }
-    var limitNotice by remember { mutableStateOf(false) }
-    LaunchedEffect(player.energy) {
-        val change = player.energy - previous
-        previous = player.energy
-        if (change != 0) {
-            limitNotice = false
-            deltaSum += change
-            deltaText = when {
-                deltaSum > 0 -> "+$deltaSum"
-                deltaSum < 0 -> "−${abs(deltaSum)}"
-                else -> null // A change and its opposite cancel out.
-            }
-            deltaShown++
-        }
+    // A running total of recent changes ("+5"), or why a tap did nothing ("Max 10"). It is kept as the
+    // seat is composed, so it can never fall a frame behind the count or miss a change between frames.
+    val tally = remember { Tally(player.energy, bumps) }
+    tally.note(player.energy, bumps)
+    var tallyCleared by remember { mutableIntStateOf(0) }
+    tallyCleared // Read so that clearing the tally redraws the notice.
+    val deltaText = tally.text
+    val limitNotice = tally.atLimit
+    LaunchedEffect(tally.changes) {
+        if (tally.changes == 0) return@LaunchedEffect
+        delay(1_600)
+        tally.clear()
+        tallyCleared++
     }
     val shake = remember { Animatable(0f) }
     var seenBumps by remember { mutableIntStateOf(bumps) }
     LaunchedEffect(bumps) {
         if (bumps == seenBumps) return@LaunchedEffect
         seenBumps = bumps
-        deltaSum = 0
-        deltaText = null
-        limitNotice = true
-        deltaShown++
         shake.snapTo(0f)
         // One short nudge, not a wobble, with the limit notice saying why.
         shake.animateTo(0f, keyframes { durationMillis = 150; 4f at 50 using Ease })
-    }
-    LaunchedEffect(deltaShown) {
-        if (deltaShown == 0) return@LaunchedEffect
-        delay(1_600)
-        deltaText = null
-        deltaSum = 0
-        limitNotice = false
     }
 
     // Reaching 10, the seat's light runs up both sides of the panel and meets at the far edge.
     val charged = player.energy >= 10
     // A neutral panel; only the energy inside it carries the seat's colour.
     BoxWithConstraints(modifier.clip(shape).background(Seat)
-        .edgeGlow(id, charged, rotated) { maxOf(drainOf(hold.value), afterDrain.value) }
+        .edgeGlow(id, charged, rotated) { resetReach(hold.value) }
         .testTag("player-$id")) {
         val zoneWidth = maxWidth
         val zoneHeight = maxHeight
@@ -414,9 +383,9 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         // is drawn, not here, so a seat in motion redraws without being recomposed. Only the moments
         // that change what the seat says are read here.
         // A quick tap also starts the hold timer, so feedback waits until it is clearly a hold.
-        val resetting by remember { derivedStateOf { drainOf(hold.value) > .1f } }
-        // The preview keeps its reach after the hold ends and only fades; the notice shows only while held.
-        val chargeShowing by remember { derivedStateOf { drainOf(chargeHold.value) > .1f } }
+        // The notices wait a little longer still, so quick taps never flash "+3" or "Reset" over the total.
+        val resetting by remember { derivedStateOf { holding && resetReach(hold.value) > .15f } }
+        val chargeShowing by remember { derivedStateOf { charging && chargeReach(chargeHold.value) > .25f } }
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
         // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
         // once it settles: concentrated in motion, diffuse at rest.
@@ -426,13 +395,12 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             snapshotFlow {
                 // Speed is not observable by itself; the value and the running flag change with it.
                 level.value; level.isRunning
-                maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) drainOf(chargeHold.value) else 0f)
+                maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) chargeReach(chargeHold.value) else 0f)
             }.collect { target -> launch { crest.animateTo(target, tween(220, easing = LinearEasing)) } }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
-            val drain = drainOf(hold.value)
-            val chargeReach = drainOf(chargeHold.value)
-            val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach
+            val drain = resetReach(hold.value)
+            val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach(chargeHold.value)
             val light = raised.coerceIn(0f, 1f) * (1f - drain)
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
@@ -483,8 +451,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
             val full = player.limit == 10 && player.energy == 10
             val notice = when {
                 resetting -> "Reset"
-                // Not just while held: in the frame the charge lands, "+3" carries straight on into the
-                // running total ("+3") with no gap.
+                // The total is worked out as the count changes, so in the frame the charge lands "+3"
+                // carries straight on into the running total with no gap.
                 chargeShowing -> "+3"
                 limitNotice -> "Max ${player.limit}"
                 deltaText != null -> deltaText
@@ -528,7 +496,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         // Alpha is applied per draw, not through an offscreen layer the size of this box,
                         // which would cut off the parts of the digits that overflow it.
                         compositingStrategy = CompositingStrategy.ModulateAlpha
-                        val dim = maxOf(drainOf(hold.value), afterDrain.value)
+                        val dim = resetReach(hold.value)
                         alpha = 1f - dim * .6f; val s = 1f - dim * .04f; scaleX = s; scaleY = s
                     },
                     contentAlignment = Alignment.Center) {
@@ -560,10 +528,13 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 val cellsWidth = min(zoneWidth * .7f, 220.dp)
                 val cellsHeight = (numberDp * .07f).coerceIn(5.dp, 9.dp)
                 Canvas(Modifier.size(cellsWidth, cellsHeight).clearAndSetSemantics {}) {
-                    // While +3 charges, the cells it will light fill in ahead of the count, faintly.
-                    // Cells fill and empty smoothly; the hold drains them directly, without lag.
-                    val previewReach = if (charging) drainOf(chargeHold.value) else previewHeld
-                    drawCells(cells.value * (1f - drainOf(hold.value)), deep, chargeFrom + (chargeTo - chargeFrom) * previewReach, chargeFade.value)
+                    // While +3 charges, the cells it will light fill in ahead of the count, faint at first
+                    // and solid by the time it lands, so the real cells arrive underneath without a change.
+                    // The reset hold drains them directly. Both are worked out here from the same values
+                    // the light uses, so nothing is handed over between frames.
+                    val reach = chargeReach(chargeHold.value)
+                    val lit = cells.value * (1f - resetReach(hold.value))
+                    drawCells(lit, deep, lit + (chargeTo - cells.value).coerceAtLeast(0f) * reach, .35f + .65f * reach)
                 }
             }
 
@@ -571,8 +542,31 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     }
 }
 
-/** How far a reset hold has drained, ignoring the first moments of a plain tap. */
-private fun drainOf(hold: Float) = ((hold - .15f) / .85f).coerceIn(0f, 1f)
+/** How far a hold has come, from 0 to 1, ignoring the first moments, which are those of a plain tap. */
+private fun reachOf(hold: Float, holdMs: Int): Float {
+    val quiet = HOLD_QUIET_MS / holdMs
+    return ((hold - quiet) / (1f - quiet)).coerceIn(0f, 1f)
+}
+private fun resetReach(hold: Float) = reachOf(hold, RESET_HOLD_MS)
+private fun chargeReach(hold: Float) = reachOf(hold, CHARGE_HOLD_MS)
+
+/** The running total of recent changes to one count, kept as the count changes, not a frame later. */
+private class Tally(private var energy: Int, private var bumps: Int) {
+    private var sum = 0
+    /** A tap just met the limit, which is said in place of the total. */
+    var atLimit = false
+        private set
+    /** Counts every change, so the notice's timer starts again with each one. */
+    var changes = 0
+        private set
+    fun note(nextEnergy: Int, nextBumps: Int) {
+        if (nextEnergy != energy) { sum += nextEnergy - energy; energy = nextEnergy; atLimit = false; changes++ }
+        if (nextBumps != bumps) { bumps = nextBumps; sum = 0; atLimit = true; changes++ }
+    }
+    fun clear() { sum = 0; atLimit = false }
+    /** A change and its opposite cancel out, and then nothing is shown. */
+    val text get() = when { sum > 0 -> "+$sum"; sum < 0 -> "−${-sum}"; else -> null }
+}
 
 /**
  * A full seat's edge. Once, when the seat reaches 10, the seat's light rises up both sides from the
@@ -702,7 +696,7 @@ private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit, 
         drawRoundRect(off, Offset(x, 0f), Size(cell, size.height), radius)
         val ahead = (preview - i).coerceIn(0f, 1f)
         if (ahead > 0f) drawRoundRect(color, Offset(x, 0f), Size(maxOf(cell * ahead, size.height), size.height), radius,
-            alpha = .4f * minOf(1f, ahead * 2f) * previewAlpha)
+            alpha = minOf(1f, ahead * 2f) * previewAlpha)
         val fill = (lit - i).coerceIn(0f, 1f)
         if (fill > 0f) drawRoundRect(color, Offset(x, 0f), Size(maxOf(cell * fill, size.height), size.height), radius,
             alpha = minOf(1f, fill * 2f))
