@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -20,6 +21,7 @@ import org.jetbrains.skia.Image
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private class UiStore : PreferenceStore {
     var value: String? = null
@@ -141,6 +143,39 @@ class EnergyAppUiTest {
             mainClock.advanceTimeBy(16)
         }
         mainClock.autoAdvance = true
+    }
+
+    /** The light only ever rises through a +3, with no drop as it lands or as another hold follows at once. */
+    @Test fun chargeLightNeverFallsBack() = runDesktopComposeUiTest(390 * 2, 844 * 2) {
+        val session = TrackerSession(UiStore()).apply { adjust(1, 2) }
+        show(session)
+        mainClock.autoAdvance = false
+        // How much colour is in a column of player 2's seat, left of the count and cells.
+        fun light(): Int {
+            val bitmap = onNodeWithTag("player-1").captureToImage().asSkiaBitmap()
+            return (0 until bitmap.height step 2).sumOf { y ->
+                val c = bitmap.getColor(bitmap.width / 16, y)
+                val rgb = listOf(c shr 16 and 255, c shr 8 and 255, c and 255)
+                rgb.max() - rgb.min()
+            }
+        }
+        var last = light()
+        fun watch(frames: Int) = repeat(frames) { frame ->
+            mainClock.advanceTimeBy(16)
+            val now = light()
+            assertTrue(now >= last - last / 100, "the light fell from $last to $now, $frame frames on, at ${energy(1)}")
+            last = now
+        }
+        repeat(2) {
+            // On the right, so the touch ripple stays clear of the column being watched.
+            onNodeWithTag("add-1").performTouchInput { down(centerRight - Offset(20f, 0f)) }
+            watch(34)
+            onNodeWithTag("add-1").performTouchInput { up() }
+            watch(3)
+        }
+        watch(60)
+        mainClock.autoAdvance = true
+        assertEquals("Player 2: 8 energy", energy(1))
     }
 
     @Test fun holdsHandOffWithoutJumping() = runDesktopComposeUiTest(390 * 2, 844 * 2) {

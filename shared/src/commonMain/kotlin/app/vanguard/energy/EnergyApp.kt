@@ -107,6 +107,8 @@ private const val CHARGE_HOLD_MS = 500
 private const val HOLD_QUIET_MS = 180f
 /** How long a hold's effect takes to ease away once it is let go. */
 private const val HOLD_RELEASE_MS = 200
+/** Longer for +3, whose light has some way to glide back down. */
+private const val CHARGE_RELEASE_MS = 340
 private const val RESET_HOLD_MS = 1_000
 /**
  * Each seat's energy is a hand-picked, hue-shifted ramp rather than one colour mixed lighter: a core at
@@ -332,8 +334,20 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
     // Holding +3 raises the light and fills the cells from where the count stands towards where it
     // will end, so when the charge lands both are already there. Let go early and they glide back.
     var chargeTo by remember { mutableFloatStateOf(0f) }
+    val motion = rememberCoroutineScope()
     LaunchedEffect(charging) {
         if (charging) {
+            // If the last charge is still holding the light up, the real light takes over from exactly
+            // there before this one starts from nothing; otherwise the glow would drop back first.
+            val before = chargeLight(chargeHold.value)
+            if (before > 0f) {
+                level.snapTo(level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * before)
+                if (latestCells >= chargeTo) cells.snapTo(maxOf(cells.value, chargeTo))
+                // Outlives this hold, which may be only a tap.
+                motion.launch { level.animateTo(latestCells / 10f, levelSpring) }
+                motion.launch { cells.animateTo(latestCells, cellsMotion) }
+                chargeHold.snapTo(0f)
+            }
             chargeTo = minOf(player.energy + 3, player.limit, 10).toFloat()
             chargeHold.snapTo(0f)
             chargeHold.animateTo(1f, tween(CHARGE_HOLD_MS, easing = LinearEasing))
@@ -342,7 +356,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         if (chargeReach(chargeHold.value) <= 0f) { chargeHold.snapTo(0f); return@LaunchedEffect }
         // After a charge, keep them raised until the real light and cells have come up underneath.
         snapshotFlow { latestCells < chargeTo || (cells.value >= chargeTo - .02f && level.value >= chargeTo / 10f - .002f) }.first { it }
-        chargeHold.animateTo(0f, tween(HOLD_RELEASE_MS, easing = Ease))
+        chargeHold.animateTo(0f, tween(CHARGE_RELEASE_MS, easing = FastOutSlowInEasing))
     }
 
     // A running total of recent changes ("+5"), or why a tap did nothing ("Max 10"). It is kept as the
@@ -389,18 +403,19 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
         // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
         // once it settles: concentrated in motion, diffuse at rest.
-        // Charging counts as moving too, so the crest leads the light up and eases off after it lands.
+        // Not for a +3 hold, which is a slow swell: a crest there has to collapse when the charge lands,
+        // and the haze closing up and opening again reads as a bounce.
         val crest = remember { Animatable(0f) }
         LaunchedEffect(crest) {
             snapshotFlow {
                 // Speed is not observable by itself; the value and the running flag change with it.
                 level.value; level.isRunning
-                maxOf((abs(level.velocity) * 2.5f).coerceAtMost(1f), if (charging) chargeReach(chargeHold.value) else 0f)
+                (abs(level.velocity) * 2.5f).coerceAtMost(1f) * (1f - chargeLight(chargeHold.value))
             }.collect { target -> launch { crest.animateTo(target, tween(220, easing = LinearEasing)) } }
         }
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
             val drain = resetReach(hold.value)
-            val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeReach(chargeHold.value)
+            val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeLight(chargeHold.value)
             val light = raised.coerceIn(0f, 1f) * (1f - drain)
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
@@ -549,6 +564,8 @@ private fun reachOf(hold: Float, holdMs: Int): Float {
 }
 private fun resetReach(hold: Float) = reachOf(hold, RESET_HOLD_MS)
 private fun chargeReach(hold: Float) = reachOf(hold, CHARGE_HOLD_MS)
+/** How far a +3 hold has raised the light: gathering speed, then easing to rest just as it lands. */
+private fun chargeLight(hold: Float) = chargeReach(hold).let { it * it * (3f - 2f * it) }
 
 /** The running total of recent changes to one count, kept as the count changes, not a frame later. */
 private class Tally(private var energy: Int, private var bumps: Int) {
