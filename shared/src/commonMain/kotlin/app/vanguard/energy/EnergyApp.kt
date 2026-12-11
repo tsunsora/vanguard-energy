@@ -69,6 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.pow
 
 /*
  * Energy is the one visual language. Everything else is a quiet grayscale frame: white table, grey
@@ -403,8 +404,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
         // The light itself rises on a spring, so a change gathers and settles rather than snapping.
         // While it moves, the light's leading edge sharpens into a crest, then softens back into haze
         // once it settles: concentrated in motion, diffuse at rest.
-        // Not for a +3 hold, which is a slow swell: a crest there has to collapse when the charge lands,
-        // and the haze closing up and opening again reads as a bounce.
+        // A +3 hold gets the bright edge alone (the spark): closing the haze up as well means opening
+        // it again when the charge lands, which reads as a bounce.
         val crest = remember { Animatable(0f) }
         LaunchedEffect(crest) {
             snapshotFlow {
@@ -413,13 +414,19 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 (abs(level.velocity) * 2.5f).coerceAtMost(1f) * (1f - chargeLight(chargeHold.value))
             }.collect { target -> launch { crest.animateTo(target, tween(220, easing = LinearEasing)) } }
         }
+        // It brightens as the charge builds, and flares out as it lands or is let go.
+        val spark = remember { Animatable(0f) }
+        LaunchedEffect(charging) {
+            if (charging) snapshotFlow { chargeReach(chargeHold.value) }.collect { spark.snapTo(it) }
+            else spark.animateTo(0f, tween(420, easing = Ease))
+        }
         Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = if (rotated) 180f else 0f }.drawBehind {
             val drain = resetReach(hold.value)
             val raised = level.value + (chargeTo / 10f - level.value).coerceAtLeast(0f) * chargeLight(chargeHold.value)
             val light = raised.coerceIn(0f, 1f) * (1f - drain)
             // Energy light rises from the player's own edge. An ember always glows there, so an empty
             // seat still shows whose it is; full, the light reaches the far edge.
-            fun rise(amount: Float, alpha: Float, sharp: Float) {
+            fun rise(amount: Float, alpha: Float, sharp: Float, bright: Float) {
                 // Low down the light is mostly haze: a long, soft fade and a fainter core, so an empty
                 // seat glows from its edge instead of showing a band of colour. In motion the fade
                 // tightens, giving the light a near-opaque leading edge and a diffuse tail behind it.
@@ -431,7 +438,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 drawRect(Brush.verticalGradient(colorStops = energyStops(id, alpha * (.55f + .45f * depth),
                     fade / (reach + fade), depth), startY = top, endY = size.height), Offset(0f, top.coerceAtLeast(0f)),
                     Size(size.width, size.height - top.coerceAtLeast(0f)))
-                if (sharp > .01f) {
+                if (bright > .01f) {
                     // The crest: a bright line at the leading edge, trailing off behind it.
                     val crest = size.height * .14f
                     val edge = top + fade * .35f
@@ -439,13 +446,14 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                     drawRect(Brush.verticalGradient(colorStops = arrayOf(0f to hot.copy(alpha = 0f), .06f to hot,
                         .3f to SEAT_GLOW[id].copy(alpha = .6f), 1f to SEAT_GLOW[id].copy(alpha = 0f)),
                         startY = edge - crest * .06f, endY = edge + crest), Offset(0f, edge - crest * .06f),
-                        Size(size.width, crest * 1.06f), alpha = alpha * sharp * depth)
+                        Size(size.width, crest * 1.06f), alpha = alpha * bright * depth)
                 }
             }
             // As the app opens, the light comes on from nothing and surges up once before settling.
             val boot = opening()
             val surge = surgeOf(boot)
-            rise((light + .2f * surge).coerceAtMost(1f), (boot * 4f).coerceAtMost(1f), maxOf(crest.value, .7f * surge))
+            rise((light + .2f * surge).coerceAtMost(1f), (boot * 4f).coerceAtMost(1f),
+                sharp = maxOf(crest.value, .7f * surge), bright = maxOf(crest.value, .7f * surge, spark.value))
         }) {
             Column(Modifier.fillMaxSize()) {
                 EnergyHalf("Add 1 energy to $name", "Charge +3", CHARGE_HOLD_MS, true, player.energy < player.limit, interactive, SEAT_GLOW[id],
@@ -564,8 +572,8 @@ private fun reachOf(hold: Float, holdMs: Int): Float {
 }
 private fun resetReach(hold: Float) = reachOf(hold, RESET_HOLD_MS)
 private fun chargeReach(hold: Float) = reachOf(hold, CHARGE_HOLD_MS)
-/** How far a +3 hold has raised the light: gathering speed, then easing to rest just as it lands. */
-private fun chargeLight(hold: Float) = chargeReach(hold).let { it * it * (3f - 2f * it) }
+/** How far a +3 hold has raised the light: off at once, then easing to rest just as it lands. */
+private fun chargeLight(hold: Float) = 1f - (1f - chargeReach(hold)).pow(1.6f)
 
 /** The running total of recent changes to one count, kept as the count changes, not a frame later. */
 private class Tally(private var energy: Int, private var bumps: Int) {
