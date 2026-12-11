@@ -149,7 +149,7 @@ private class Type(val ui: FontFamily, val display: FontFamily)
 private val Colors = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background, surface = Surface, onSurface = Ink)
 
 /*
- * Opening. The system's launch screen shows the app's mark, a green bolt, centred on white. The first
+ * Opening. The system's launch screen shows the app's mark, a violet bolt, centred on white. The first
  * frame drawn here is that same picture, so nothing jumps; then the bolt draws in to the hub while the
  * seats settle into place one after another, and each seat's light surges up once in its colour and
  * falls back to its ember. It plays once per launch, takes under a second, and never blocks a touch.
@@ -167,7 +167,7 @@ private fun surgeOf(t: Float) = if (t <= 0f || t >= 1f) 0f
 private fun DrawScope.drawMark() {
     val s = size.minDimension / 512f
     val bolt = Path().apply { moveTo(300f * s, 146f * s); lineTo(206f * s, 262f * s); lineTo(316f * s, 250f * s); lineTo(212f * s, 366f * s) }
-    drawPath(bolt, SEAT_CORE[0], style = Stroke(42f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    drawPath(bolt, SEAT_CORE[1], style = Stroke(42f * s, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 /** The launch screen's picture, for a host to show while the tracker is not ready yet. */
