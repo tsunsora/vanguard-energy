@@ -50,7 +50,7 @@ class Updater(private val context: Context) {
     /** What a check found: a newer release, nothing newer, or why it stopped. */
     sealed interface Outcome {
         data class Found(val release: Release) : Outcome
-        data class UpToDate(val latest: String) : Outcome
+        data object UpToDate : Outcome
         data class Failed(val reason: String) : Outcome
         /** Checked too recently, with nothing newer known; only automatic checks are skipped like this. */
         data object Skipped : Outcome
@@ -77,7 +77,7 @@ class Updater(private val context: Context) {
         if (!newer(version, installedVersion)) {
             prefs.edit().remove("version").apply()
             folder.deleteRecursively()
-            return@withContext Outcome.UpToDate(version)
+            return@withContext Outcome.UpToDate
         }
         val assets = (release["assets"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
         fun asset(name: String) = assets.firstOrNull { it.text("name") == name }
@@ -138,7 +138,7 @@ class Updater(private val context: Context) {
         } catch (_: Exception) {
             partial.delete(); throw stopped
         }
-        if (!digest.digest().joinToString("") { "%02x".format(it) }.equals(release.sha256, ignoreCase = true)) {
+        if (!digest.digest().hex().equals(release.sha256, ignoreCase = true)) {
             partial.delete()
             throw Problem("The download of ${release.version} didn't match its checksum. Try again.")
         }
@@ -256,8 +256,8 @@ class Updater(private val context: Context) {
             return installed.size == 1 && archive.size == 1 && installed.first() in archiveHistory
         }
 
-        private fun sha256(bytes: ByteArray) =
-            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+        private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).hex()
 
         // Android 9 and 10 only read an archive's signers when GET_SIGNATURES is also set.
         @Suppress("DEPRECATION")

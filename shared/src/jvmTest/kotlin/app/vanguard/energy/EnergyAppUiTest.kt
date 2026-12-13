@@ -356,7 +356,6 @@ class EnergyAppUiTest {
         val session = TrackerSession(UiStore()).apply {
             setCount(4); adjust(0, 10); adjust(1, 10)
             setLimit(2, true); adjust(2, 9999); setLimit(3, true); adjust(3, 159)
-            setName(1, "Aichi Sendou the Vanguard")
         }
         show(session, 320, 640, fontScale = 2f) { AppUpdates("1.7.3", null, false, null) {} }
         for (id in 0..3) {

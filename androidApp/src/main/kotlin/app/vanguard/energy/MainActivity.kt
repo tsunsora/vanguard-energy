@@ -82,7 +82,7 @@ class EnergyViewModel(application: Application) : AndroidViewModel(application) 
             when (outcome) {
                 // A problem with the last attempt stays shown until a different version is offered.
                 is Updater.Outcome.Found -> { status = null; if (available?.version != outcome.release.version) offer(outcome.release) }
-                is Updater.Outcome.UpToDate -> status = if (force) "Up to date" else status
+                Updater.Outcome.UpToDate -> status = if (force) "Up to date" else status
                 is Updater.Outcome.Failed -> if (force) status = outcome.reason
                 Updater.Outcome.Skipped -> Unit
             }

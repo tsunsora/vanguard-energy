@@ -148,18 +148,6 @@ class ModelTest {
         assertEquals(listOf(0, 0, 0, 0), session.board.energies)
         assertFalse(session.menuOpen)
     }
-    @Test fun namesAndColorsPersist() {
-        val store = MemoryStore()
-        val session = TrackerSession(store)
-        session.setName(1, "Aichi Sendou the Vanguard of Destiny")
-        session.setColor(1, PLAYER_COLORS[5]); session.setColor(2, "#ff0000")
-        val next = TrackerSession(store).board.preferences
-        assertEquals("Aichi Sendou the Vanguar", next.players[1].name)
-        assertEquals(PLAYER_COLORS[5], next.players[1].color)
-        assertEquals(PLAYER_COLORS[2], next.players[2].color)
-        session.setName(0, "  ")
-        assertEquals("Player 1", session.board.player(0).preference.label)
-    }
     @Test fun savesWithTheOldVibrateSettingStillLoad() {
         val older = PreferenceCodec.encode(Preferences(count = 4)).removeSuffix("}") + ",\"haptics\":true}"
         assertTrue(older.contains("haptics"))

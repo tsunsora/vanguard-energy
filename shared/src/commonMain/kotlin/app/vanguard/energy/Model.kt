@@ -11,18 +11,13 @@ const val NAME_LENGTH = 24
 /** The first four are the seat defaults; the last two are colour-blind-safe Okabe-Ito hues. */
 val PLAYER_COLORS = listOf("#c9f76f", "#b6a0ff", "#ffac87", "#81dce5", "#e69f00", "#56b4e9")
 
+/** [name] and [color] are no longer shown or edited; they stay in storage so older preferences round-trip. */
 data class PlayerPreference(
     val id: Int,
     val name: String = "Player ${id + 1}",
     val color: String = PLAYER_COLORS[id],
     val allowAbove10: Boolean = false,
-) {
-    /**
-     * Players are identified by seat, colour and shape; custom names are no longer shown or edited.
-     * [name] stays in storage so older preferences still decode and round-trip unchanged.
-     */
-    val label: String get() = "Player ${id + 1}"
-}
+)
 data class Preferences(
     val count: Int = 2,
     val players: List<PlayerPreference> = List(4) { PlayerPreference(it) },
@@ -39,24 +34,15 @@ data class Board(val preferences: Preferences = Preferences(), val energies: Lis
         // Long arithmetic prevents overflow even for untrusted callers.
         val next = energies[id].toLong() + delta.toLong()
         if (next < 0) return this
-        val value = next.coerceAtMost(player(id).limit.toLong()).toInt()
-        return copy(energies = energies.mapIndexed { index, energy -> if (index == id) value else energy })
+        return withEnergy(id, next.coerceAtMost(player(id).limit.toLong()).toInt())
     }
-    fun reset(id: Int) = if (id !in 0..3) this else copy(
-        energies = energies.mapIndexed { index, energy -> if (index == id) 0 else energy })
+    fun reset(id: Int) = if (id !in 0..3) this else withEnergy(id, 0)
+    private fun withEnergy(id: Int, value: Int) = copy(energies = energies.mapIndexed { i, e -> if (i == id) value else e })
     fun resetAll() = copy(energies = List(4) { 0 })
     fun setCount(count: Int) = if (count == 2 || count == 4) copy(preferences = preferences.copy(count = count)) else this
-    fun setLimit(id: Int, extended: Boolean): Board {
-        if (id !in 0..3 || (!extended && energies[id] > 10)) return this
-        return copy(preferences = preferences.copy(players = preferences.players.mapIndexed { index, player ->
-            if (index == id) player.copy(allowAbove10 = extended) else player
-        }))
-    }
-    fun setName(id: Int, name: String) = updatePlayer(id) { it.copy(name = name.take(NAME_LENGTH)) }
-    fun setColor(id: Int, color: String) = if (color !in PLAYER_COLORS) this else updatePlayer(id) { it.copy(color = color) }
-    private fun updatePlayer(id: Int, change: (PlayerPreference) -> PlayerPreference) = if (id !in 0..3) this else
+    fun setLimit(id: Int, extended: Boolean) = if (id !in 0..3 || (!extended && energies[id] > 10)) this else
         copy(preferences = preferences.copy(players = preferences.players.mapIndexed { index, player ->
-            if (index == id) change(player) else player
+            if (index == id) player.copy(allowAbove10 = extended) else player
         }))
 }
 
@@ -171,8 +157,6 @@ class TrackerSession(private val store: PreferenceStore, preferences: Preference
     fun newGame() { cancelGestures(); update(board.resetAll()); menuOpen = false }
     fun setCount(count: Int) { cancelGestures(); update(board.setCount(count)) }
     fun setLimit(id: Int, extended: Boolean) = update(board.setLimit(id, extended))
-    fun setName(id: Int, name: String) = update(board.setName(id, name))
-    fun setColor(id: Int, color: String) = update(board.setColor(id, color))
     fun showSetup(open: Boolean) { cancelGestures(); setupOpen = open; if (open) menuOpen = false }
     fun showMenu(open: Boolean) { cancelGestures(); menuOpen = open }
     fun cancelGestures() { gestureEpoch++ }
@@ -200,11 +184,7 @@ class EnergyGesture(private val slop: Float) {
     fun move(x: Float, y: Float, inside: Boolean) {
         if (!inside || hypot(x - this.x, y - this.y) > slop) cancelled = true
     }
-    fun hold(): Boolean {
-        if (!active || cancelled || held) return false
-        held = true
-        return true
-    }
+    fun hold(): Boolean = canHold.also { if (it) held = true }
     fun release(): Boolean {
         val tap = active && !cancelled && !held
         active = false

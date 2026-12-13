@@ -146,9 +146,6 @@ private fun seatName(id: Int, count: Int) =
     if (count <= 2) (if (id == 0) "Top seat" else "Bottom seat")
     else listOf("Top left", "Top right", "Bottom left", "Bottom right")[id]
 
-/** DM Sans is variable: the UI uses its text cut, the counts its heavy display cut (optical size 40). */
-private class Type(val ui: FontFamily, val display: FontFamily)
-
 private val Colors = lightColorScheme(primary = Ink, onPrimary = Panel, background = Background, surface = Surface, onSurface = Ink)
 
 /*
@@ -187,24 +184,13 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
     val ui = FontFamily(
         Font(Res.font.dm_sans, FontWeight.Normal),
         Font(Res.font.dm_sans, FontWeight.Medium),
-        Font(Res.font.dm_sans, FontWeight.SemiBold),
         Font(Res.font.dm_sans, FontWeight.Bold),
-        Font(Res.font.dm_sans, FontWeight.ExtraBold),
     )
-    // Counts are set heavy, in the display cut, so they hold up from across a table in sunlight.
+    // DM Sans is variable: the UI uses its text cut, the counts its heavy display cut (optical size 40),
+    // so they hold up from across a table in sunlight.
     val display = FontFamily(Font(Res.font.dm_sans, FontWeight.Bold,
         variationSettings = FontVariation.Settings(FontVariation.weight(700), FontVariation.Setting("opsz", 40f))))
-    val type = remember(ui, display) { Type(ui, display) }
-    val typography = remember(ui) {
-        Typography().let { default ->
-            default.copy(
-                bodyLarge = default.bodyLarge.copy(fontFamily = ui),
-                bodyMedium = default.bodyMedium.copy(fontFamily = ui, letterSpacing = 0.sp),
-                labelLarge = default.labelLarge.copy(fontFamily = ui),
-                titleLarge = default.titleLarge.copy(fontFamily = ui),
-            )
-        }
-    }
+    val body = remember(ui) { Typography().bodyMedium.copy(fontFamily = ui, letterSpacing = 0.sp) }
     // The opening, as one linear clock; each part reads its own stretch of it while drawing, so it
     // costs no recomposition. A rebuilt screen (the session outlives it) starts already open.
     val intro = remember { Animatable(if (session.introShown) 1f else 0f) }
@@ -213,8 +199,8 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
         intro.animateTo(1f, tween(INTRO_MS, easing = LinearEasing))
     }
     val opening by remember { derivedStateOf { intro.value < 1f } }
-    MaterialTheme(colorScheme = Colors, typography = typography) {
-      CompositionLocalProvider(LocalContentColor provides Ink, LocalTextStyle provides typography.bodyMedium) {
+    MaterialTheme(colorScheme = Colors) {
+      CompositionLocalProvider(LocalContentColor provides Ink, LocalTextStyle provides body) {
         // Three layers: the table inside the safe area, one scrim over the whole screen edge to edge, and
         // the hub, menu and Setup above it. The table and the hub share the same padding, so the hub
         // stays centred on the gap between the seats.
@@ -243,7 +229,7 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
                                     alpha = (p * 2.5f).coerceAtMost(1f)
                                     val s = .9f + .1f * Ease.transform(p); scaleX = s; scaleY = s
                                 }
-                                PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, type,
+                                PlayerZone(board.player(id), board.rotated(id), session.limitBumps[id], !overlay, session, display,
                                     { part(intro.value, .2f + id * .07f, .59f) }, Modifier.weight(1f).fillMaxHeight().then(arrive))
                             }
                         }
@@ -270,7 +256,7 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
                 val s = .4f + .6f * Pop.transform(p); scaleX = s; scaleY = s
             }
             AnimatedVisibility(!session.setupOpen, Modifier.align(Alignment.Center).then(pop), enter = fadeIn(tween(200)), exit = fadeOut(tween(120))) {
-                Hub(session.menuOpen, update != null, Modifier) { session.showMenu(!session.menuOpen) }
+                Hub(session.menuOpen, update != null) { session.showMenu(!session.menuOpen) }
             }
           }
           SetupSheet(session, screenHeight, updates)
@@ -297,10 +283,9 @@ fun EnergyApp(session: TrackerSession, updates: AppUpdates? = null) {
 
 @Composable
 private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
-    interactive: Boolean, session: TrackerSession, type: Type, opening: () -> Float, modifier: Modifier) {
+    interactive: Boolean, session: TrackerSession, display: FontFamily, opening: () -> Float, modifier: Modifier) {
     val id = player.preference.id
-    val name = player.preference.label
-    val deep = Ink
+    val name = "Player ${id + 1}"
     val shape = RoundedCornerShape(36.dp)
     // Holding the lower half resets; holding the upper half charges +3. Both fill over the hold time.
     var holding by remember { mutableStateOf(false) }
@@ -487,8 +472,8 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 .offset { IntOffset(shake.value.dp.roundToPx(), 0) },
                 verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                 val noticeColor = when {
-                    resetting || (charging && chargeShowing) || limitNotice || (deltaText == null && full) -> deep
-                    else -> deep.copy(alpha = .72f)
+                    resetting || chargeShowing || limitNotice || (deltaText == null && full) -> Ink
+                    else -> Ink.copy(alpha = .72f)
                 }
                 // Keyed by its words alone: when only the emphasis changes, the colour eases instead.
                 val noticeTint by animateColorAsState(noticeColor, tween(240), label = "notice colour")
@@ -504,7 +489,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                         change using SizeTransform(clip = false)
                     }, contentAlignment = Alignment.Center, label = "notice") { shownNotice ->
                         if (shownNotice != null) BasicText(shownNotice,
-                            style = TextStyle(fontFamily = type.ui, fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFamily = LocalTextStyle.current.fontFamily, fontWeight = FontWeight.Bold,
                                 fontSize = noticeDp.sp(), letterSpacing = 0.sp), color = { noticeTint }, maxLines = 1)
                     }
                 }
@@ -512,7 +497,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                 // Laid out at the digits' visible height so the notice and the cells sit evenly around them;
                 // only the font's empty line spacing overflows. Width alone decides how far long counts shrink.
                 val numberSize = numberDp.sp()
-                val countColor by animateColorAsState(if (player.energy == 0) deep.copy(alpha = .35f) else deep, tween(240), label = "count colour")
+                val countColor by animateColorAsState(if (player.energy == 0) Ink.copy(alpha = .35f) else Ink, tween(240), label = "count colour")
                 Box(Modifier.widthIn(max = zoneWidth * .82f).height(numberDp * .72f).testTag("energy-$id")
                     .clearAndSetSemantics { contentDescription = "$name: ${player.energy} energy"; liveRegion = LiveRegionMode.Polite }
                     .graphicsLayer {
@@ -540,7 +525,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                                 val near = (1f - abs(away)).coerceIn(0f, 1f)
                                 alpha = near * near
                             },
-                            style = TextStyle(fontFamily = type.display, fontWeight = FontWeight.Bold, fontSize = numberSize,
+                            style = TextStyle(fontFamily = display, fontWeight = FontWeight.Bold, fontSize = numberSize,
                                 letterSpacing = (-0.04).em, textAlign = TextAlign.Center), color = { countColor }, maxLines = 1,
                             autoSize = TextAutoSize.StepBased(minFontSize = 1.sp, maxFontSize = numberSize, stepSize = .5.sp))
                     }
@@ -557,7 +542,7 @@ private fun PlayerZone(player: Player, rotated: Boolean, bumps: Int,
                     // the light uses, so nothing is handed over between frames.
                     val reach = chargeReach(chargeHold.value)
                     val lit = cells.value * (1f - resetReach(hold.value))
-                    drawCells(lit, deep, lit + (chargeTo - cells.value).coerceAtLeast(0f) * reach, .35f + .65f * reach)
+                    drawCells(lit, Ink, lit + (chargeTo - cells.value).coerceAtLeast(0f) * reach, .35f + .65f * reach)
                 }
             }
 
@@ -672,11 +657,6 @@ private fun Modifier.edgeGlow(id: Int, charged: Boolean, rotated: Boolean, dim: 
 }
 
 /**
- * Ten flat cells, one per point, with a wider break after five so a count reads without counting.
- * Holding to reset drains the lit cells from the end, and holding to charge fills [preview] ahead of
- * them, so the bar itself is the progress indicator.
- */
-/**
  * Keeps [anim] moving toward [target]. A new target picks up from the current speed: restarting the
  * animation for each change (as a keyed LaunchedEffect would) cancels it first, which zeroes its
  * velocity, so quick taps would brake and restart the motion each time.
@@ -708,6 +688,11 @@ private class CountStrip(value: Int) {
     }
 }
 
+/**
+ * Ten flat cells, one per point, with a wider break after five so a count reads without counting.
+ * Holding to reset drains the lit cells from the end, and holding to charge fills [preview] ahead of
+ * them, so the bar itself is the progress indicator.
+ */
 private fun DrawScope.drawCells(lit: Float, color: Color, preview: Float = lit, previewAlpha: Float = 1f) {
     val gap = 3.dp.toPx()
     val groupGap = 10.dp.toPx()
@@ -883,10 +868,9 @@ private fun DrawScope.drawTapRipple(origin: Offset, p: Float, outward: Boolean, 
 /** The hub is drawn as a thin notch; its touch area is taller, so it stays an easy 48dp target. */
 private val HUB_WIDTH = 76.dp
 private val HUB_HEIGHT = 40.dp
-private val HUB_TOUCH_HEIGHT = 48.dp
 
 @Composable
-private fun Hub(open: Boolean, updateReady: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Hub(open: Boolean, updateReady: Boolean, onClick: () -> Unit) {
     // A dark pill floating over the gap between the seats, like a mini player. Pressed, it squeezes and
     // its corners tighten (the Expressive shape morph); open, it settles into a rounded square around the
     // close mark. The touch area extends above and below the pill.
@@ -895,7 +879,7 @@ private fun Hub(open: Boolean, updateReady: Boolean, modifier: Modifier, onClick
     val pressed by press.collectIsPressedAsState()
     val squeeze by animateFloatAsState(if (pressed) .92f else 1f, fastSpatial(), label = "hub press")
     val corner by animateIntAsState(if (pressed || open) 32 else 50, fastSpatial(), label = "hub shape")
-    Box(modifier.size(HUB_WIDTH, HUB_TOUCH_HEIGHT).testTag("menu")
+    Box(Modifier.size(HUB_WIDTH, 48.dp).testTag("menu")
         .clickable(press, null, role = Role.Button, onClickLabel = if (open) "Close menu" else "Open menu", onClick = onClick)
         .semantics { contentDescription = if (open) "Close menu" else if (updateReady) "Open menu, update available" else "Open menu" },
         contentAlignment = Alignment.Center) {
